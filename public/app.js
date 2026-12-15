@@ -2,7 +2,7 @@
 /* 싹다새겨: 읽은 책과 떠오른 생각을 내 말로 새기고, 7일·30일 뒤 다시 꺼내 보는 앱.
    기록은 이 폰(IndexedDB)에만 저장한다. 서버에는 책 찾기와 알림 구독만 간다. */
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 
 /* ── 작은 도구 ── */
 const $ = (s, el = document) => el.querySelector(s);
@@ -11,9 +11,12 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const store = {
   get(k, d) { try { const v = localStorage.getItem('sg.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { localStorage.setItem('sg.' + k, JSON.stringify(v)); },
+  del(k) { localStorage.removeItem('sg.' + k); },
 };
 const pad = (n) => String(n).padStart(2, '0');
 const dk = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const addDays = (t, n) => { const d = new Date(t); d.setDate(d.getDate() + n); return dk(d); };
+const md = (t) => { const d = new Date(t); return `${d.getMonth() + 1}월 ${d.getDate()}일`; };
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 const icon = (id) => `<svg><use href="#i-${id}"/></svg>`;
 let toastT;
@@ -33,10 +36,12 @@ function applyLook() {
 }
 darkMq.addEventListener('change', applyLook);
 
-/* ── 기록 묶음: 이번 주 새긴 날, 이번 달 숫자 ── */
+/* ── 기록 묶음 ── */
 async function load() {
   const [books, cards] = await Promise.all([DB.all('books'), DB.all('cards')]);
-  return { books, cards };
+  cards.sort((a, b) => b.createdAt - a.createdAt);
+  books.sort((a, b) => b.createdAt - a.createdAt);
+  return { books, cards, byId: new Map(books.map((b) => [b.id, b])) };
 }
 // 월요일부터 일요일까지, 생각을 담거나 덧쓴 날
 function weekDays(cards) {
@@ -47,7 +52,39 @@ function weekDays(cards) {
     return { label: WEEK[d.getDay()], on: days.has(dk(d)), today: dk(d) === dk(now) };
   });
 }
-const weekHtml = (w) => `<div class="week">${w.map((d) => `<div><i class="${d.on ? 'on' : d.today ? 'today' : ''}"></i><span>${d.label}</span></div>`).join('')}</div>`;
+function weekCard(cards) {
+  const w = weekDays(cards);
+  return `<section class="card"><div class="sec-h tight"><h2>이번 주 새긴 날</h2><span class="ok-n">${w.filter((d) => d.on).length}일</span></div>
+    <div class="week">${w.map((d) => `<div><i class="${d.on ? 'on' : d.today ? 'today' : ''}"></i><span>${d.label}</span></div>`).join('')}</div></section>`;
+}
+
+/* ── 생각 카드 읽기: 출처, 세 줄 이름, 내 말 ── */
+const SOURCES = [['none', '없음'], ['book', '책'], ['person', '사람·대화'], ['event', '겪은 일']];
+const lineNames = (type) => (type === 'book' ? ['뜻', '내 삶에선', '오늘 해 볼 한 가지'] : ['어떤 장면이었나', '내 생각은', '해 볼 한 가지']);
+function srcLabel(c, byId) {
+  const s = c.source || {};
+  if (s.type === 'book') return (byId.get(s.bookId)?.title || s.title || '책 문장') + (s.page ? ` · ${s.page}쪽` : '');
+  if (s.type === 'person') return '대화' + (s.who ? ` · ${s.who}` : '');
+  if (s.type === 'event') return '겪은 일';
+  return '떠오른 생각';
+}
+const srcIcon = (c) => ({ book: 'shelf', person: 'chat', event: 'spark' }[c.source?.type] || 'bulb');
+const mine = (c) => (c.form === 'three' ? (c.lines || []).filter((l) => l.trim()).join(' / ') : (c.text || '').trim());
+function cardItem(c, byId) {
+  const q = c.source?.type === 'book' && c.source.quote;
+  const m = mine(c);
+  return `<a class="tc" href="#/card/${c.id}" data-push>
+    <p class="src">${icon(srcIcon(c))}<span>${esc(srcLabel(c, byId))}</span><time>${md(c.createdAt)}</time></p>
+    ${q ? `<p class="q">${esc(q)}</p>` : ''}
+    ${m ? `<p class="body">${esc(m)}</p>` : '<p class="body yet">아직 내 말로 새기기 전이에요</p>'}
+  </a>`;
+}
+// 표지가 없는 책은 제목 첫 글자로 표지를 대신한다
+const cover = (b, cls = '') => `<span class="cv ${cls}" aria-hidden="true">${b.cover ? `<img src="${esc(b.cover)}" alt="" loading="lazy">` : esc([...(b.title || '책').trim()][0] || '책')}</span>`;
+const bookRow = (b, n, tag = 'a') => `<${tag} class="bk" ${tag === 'a' ? `href="#/book/${b.id}" data-push` : `type="button" data-pick="${b.id}"`}>${cover(b)}
+  <span class="grow"><b>${esc(b.title)}</b><small>${esc(b.author || '지은이 모름')}</small></span>${n ? `<span class="cnt">${n}</span>` : ''}${tag === 'a' ? icon('next') : ''}</${tag}>`;
+const countBy = (cards) => cards.reduce((m, c) => (c.source?.bookId ? m.set(c.source.bookId, (m.get(c.source.bookId) || 0) + 1) : m), new Map());
+const seg = (name, cur, opts) => `<div class="seg" role="radiogroup">${opts.map(([v, l]) => `<button type="button" role="radio" aria-checked="${v === cur}" class="${v === cur ? 'on' : ''}" data-${name}="${v}">${l}</button>`).join('')}</div>`;
 
 /* ── 화면 이동: 뒤로 가기는 앱을 닫지 않고 앞 화면(또는 열린 시트)부터 닫는다 ── */
 const TABS = { '': 'today', shelf: 'shelf', thoughts: 'thoughts', review: 'review' };
@@ -63,6 +100,10 @@ function push(hash) { history.pushState({ lvl: lvl() + 1 }, '', hash); route(); 
 function replace(hash) { history.replaceState({ lvl: lvl() }, '', hash); route(); }
 function home() { if (lvl() > 0) history.go(-lvl()); else replace('#/'); }
 function back(fallback) { if (lvl() > 0) history.back(); else replace(fallback || '#/'); }
+// 시트에서 다른 화면으로 갈 때: 시트 자리를 새 화면으로 바꿔 끼운다(뒤로 가면 시트를 연 화면)
+function fromSheet(hash) { history.replaceState({ lvl: lvl() }, '', hash); route(); }
+// 확인 시트에서 지운 뒤: 시트와 그 시트를 연 화면을 함께 닫는다
+function leave(fallback) { if (lvl() >= 2) history.go(-2); else { history.replaceState({ lvl: 0 }, '', fallback); route(); } }
 
 let shownHash = null;
 addEventListener('popstate', () => {
@@ -93,14 +134,16 @@ async function route() {
   const app = $('#app'), view = $('#view');
   if (!store.get('intro')) { app.classList.add('no-tabs'); view.innerHTML = renderIntro(); shownHash = location.hash; bindIntro(view); return; }
   const r = parse();
-  const fn = { '': renderToday, shelf: renderShelf, thoughts: renderThoughts, review: renderReview, settings: renderSettings }[r.name];
+  const fn = VIEWS[r.name];
   if (!fn) { replace('#/'); return; }
   const tab = TABS[r.name];
   app.classList.toggle('no-tabs', !tab);
   $$('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
   const data = await load();
   if (my !== seq) return; // 그새 다른 화면으로 옮겨 갔다
-  view.innerHTML = fn(r, data);
+  const html = fn(r, data);
+  if (html == null) return; // 그 화면이 직접 다른 곳으로 보냈다
+  view.innerHTML = html;
   if (location.hash !== shownHash) window.scrollTo(0, 0);
   shownHash = location.hash;
   bind[r.name]?.(r, view, data);
@@ -129,74 +172,279 @@ function bindIntro(view) {
     store.set('intro', Date.now());
     await DB.persist();
     replace('#/');
+    if (store.get('draft')?.shared) push('#/write?kind=quote'); // 공유로 처음 들어왔으면 바로 담기 화면
   };
 }
 
 /* ── 오늘 ── */
-function renderToday(r, { books, cards }) {
+function renderToday(r, { books, cards, byId }) {
   const now = new Date();
   const reading = books.filter((b) => b.status === 'reading');
+  const n = countBy(cards);
   const top = `<header class="top"><div class="grow"><div class="date">${now.getMonth() + 1}월 ${now.getDate()}일 ${WEEK[now.getDay()]}요일</div>
       <h1>${cards.length ? '오늘도 한 줄<br>새겨 볼까요' : '오늘 떠오른 생각을<br>담아 볼까요'}</h1></div>
       <a class="icon-btn" href="#/settings" data-push aria-label="설정">${icon('gear')}</a></header>`;
-  const start = cards.length ? '' : `<section class="card">
+  const first = cards.length ? '' : `<section class="card">
       <p class="eyebrow">${icon('pen')}처음 담기</p>
       <h2>책 문장이 없어도 괜찮아요</h2>
       <p class="muted">읽다가 마음에 닿은 문장도, 오늘 겪은 일에서 떠오른 생각도 같은 카드로 담아요.</p>
       <div class="btns"><button class="btn" type="button" data-add>${icon('plus')}담기</button></div>
     </section>`;
+  const recent = cards.length ? `<div class="sec-h first"><h2>최근 새긴 생각</h2><a href="#/thoughts">전체 ${cards.length}</a></div>
+    <div class="list">${cards.slice(0, 2).map((c) => cardItem(c, byId)).join('')}</div>` : '';
   const shelf = reading.length
-    ? reading.slice(0, 4).map((b) => `<div class="card" style="margin:0"><b>${esc(b.title)}</b></div>`).join('')
+    ? `<div class="group">${reading.slice(0, 3).map((b) => bookRow(b, n.get(b.id))).join('')}</div>`
     : `<section class="card"><p class="muted">책장에 읽는 중인 책을 넣으면 여기에 보여요.</p></section>`;
-  return `${top}${start}
+  return `${top}${first}${recent}
     <div class="sec-h"><h2>읽는 중</h2><a href="#/shelf">책장 전체</a></div>
-    ${shelf}
-    <section class="card"><div class="sec-h" style="margin:0"><h2 style="font-size:.9375rem">이번 주 새긴 날</h2><span class="muted" style="color:var(--ok);font-weight:600">${weekDays(cards).filter((d) => d.on).length}일</span></div>${weekHtml(weekDays(cards))}</section>`;
+    ${shelf}<div class="gap"></div>${weekCard(cards)}`;
 }
 
 /* ── 책장 ── */
-const SHELF = [['reading', '읽는 중'], ['done', '다 읽음'], ['want', '읽고 싶음']];
+const STATUS = [['reading', '읽는 중'], ['done', '다 읽음'], ['want', '읽고 싶음']];
 let shelfTab = 'reading';
-function renderShelf(r, { books }) {
+function renderShelf(r, { books, cards }) {
   const list = books.filter((b) => b.status === shelfTab);
-  const seg = `<div class="seg tabs3" role="tablist">${SHELF.map(([k, l]) => `<button type="button" role="tab" aria-selected="${k === shelfTab}" class="${k === shelfTab ? 'on' : ''}" data-shelf="${k}">${l} ${books.filter((b) => b.status === k).length}</button>`).join('')}</div>`;
+  const n = countBy(cards);
+  const tabs = `<div class="seg tabs3" role="tablist">${STATUS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${k === shelfTab}" class="${k === shelfTab ? 'on' : ''}" data-shelf="${k}">${l} ${books.filter((b) => b.status === k).length}</button>`).join('')}</div>`;
   const body = list.length
-    ? list.map((b) => `<div class="card"><b>${esc(b.title)}</b><p class="muted">${esc(b.author || '')}</p></div>`).join('')
+    ? `<div class="group">${list.map((b) => bookRow(b, n.get(b.id))).join('')}</div>
+       <div class="btns"><button class="btn line" type="button" data-newbook>${icon('plus')}책 넣기</button></div>`
     : `<div class="empty"><div class="art">${icon('shelf')}</div><b>${books.length ? '이 칸은 비어 있어요' : '책장이 비어 있어요'}</b>
-        <p>바코드를 찍거나 제목으로 찾아 책을 넣어요.</p>
-        <button class="btn" type="button" disabled>${icon('plus')}책 넣기<span class="soon">다음 단계</span></button></div>`;
-  return `<header class="top"><div class="grow"><h1 class="page">책장</h1></div></header>${seg}${body}`;
+        <p>읽고 있는 책, 다 읽은 책, 읽고 싶은 책을 넣어 두세요.</p>
+        <button class="btn" type="button" data-newbook>${icon('plus')}책 넣기</button></div>`;
+  return `<header class="top"><div class="grow"><h1 class="page">책장</h1></div></header>${tabs}${body}`;
 }
 bind.shelf = (r, view) => {
   $$('[data-shelf]', view).forEach((b) => b.onclick = () => { shelfTab = b.dataset.shelf; route(); });
+  $$('[data-newbook]', view).forEach((b) => b.onclick = () => openSheet('newbook', { status: shelfTab, done: route }));
 };
 
-/* ── 생각 ── */
-function renderThoughts(r, { cards }) {
-  return `<header class="top"><div class="grow"><h1 class="page">생각</h1></div></header>
-    <label class="search">${icon('search')}<input type="search" placeholder="책, 저자, 낱말로 찾기" aria-label="생각 찾기"${cards.length ? '' : ' disabled'}></label>
-    ${cards.length ? '' : `<div class="empty"><div class="art">${icon('bulb')}</div><b>아직 새긴 생각이 없어요</b>
-      <p>가운데 + 버튼으로 첫 생각을 담아 보세요. 담은 생각은 모두 여기에 모여요.</p>
-      <button class="btn" type="button" data-add>${icon('plus')}담기</button></div>`}`;
+/* ── 책 한 권 ── */
+function renderBook(r, { byId, cards }) {
+  const b = byId.get(r.arg);
+  if (!b) { replace('#/shelf'); return null; }
+  const list = cards.filter((c) => c.source?.bookId === b.id);
+  return `<header class="bar"><button class="icon-btn" type="button" data-back="#/shelf" aria-label="뒤로">${icon('back')}</button><h1></h1></header>
+    <div class="bk-head">${cover(b, 'lg')}<div class="grow"><h1>${esc(b.title)}</h1><p class="muted">${esc(b.author || '지은이 모름')}</p></div></div>
+    ${seg('status', b.status, STATUS)}
+    <div class="btns"><button class="btn" type="button" id="fromBook">${icon('quote')}이 책에서 담기</button></div>
+    <div class="sec-h"><h2>담은 생각 ${list.length}</h2></div>
+    ${list.length ? `<div class="list">${list.map((c) => cardItem(c, byId)).join('')}</div>` : '<p class="muted pad">마음에 닿은 문장을 담으면 여기에 모여요.</p>'}
+    <button class="text-btn danger" type="button" id="delBook">책장에서 빼기</button>`;
 }
+bind.book = (r, view, { byId, cards }) => {
+  const b = byId.get(r.arg);
+  $$('[data-status]', view).forEach((x) => x.onclick = async () => {
+    b.status = x.dataset.status;
+    if (b.status === 'reading' && !b.startedAt) b.startedAt = Date.now();
+    if (b.status === 'done' && !b.doneAt) b.doneAt = Date.now();
+    await DB.put('books', b); route();
+  });
+  $('#fromBook', view).onclick = () => push(`#/write?kind=quote&book=${b.id}`);
+  $('#delBook', view).onclick = () => {
+    const mineList = cards.filter((c) => c.source?.bookId === b.id);
+    openSheet('confirm', {
+      title: '이 책을 책장에서 뺄까요?',
+      body: mineList.length ? `이 책에서 담은 생각 ${mineList.length}개는 지우지 않고 그대로 둬요.` : '빼고 나면 되돌릴 수 없어요.',
+      ok: '빼기',
+      run: async () => {
+        // 생각 카드에는 책 이름만 남겨 둔다
+        for (const c of mineList) { c.source = { ...c.source, bookId: null, title: b.title }; await DB.put('cards', c); }
+        await DB.del('books', b.id);
+        toast('책장에서 뺐어요');
+        leave('#/shelf');
+      },
+    });
+  };
+};
+
+/* ── 생각: 책·저자·낱말로 찾기 ── */
+let thoughtQ = '';
+function findCards(cards, byId, q) {
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return cards;
+  return cards.filter((c) => {
+    const b = byId.get(c.source?.bookId);
+    const hay = [c.text, ...(c.lines || []), c.source?.quote, c.source?.who, c.source?.title, b?.title, b?.author, ...(c.adds || []).map((a) => a.text)].join(' ').toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
+const foundHtml = (cards, byId) => {
+  const list = findCards(cards, byId, thoughtQ);
+  return list.length ? `<div class="list">${list.map((c) => cardItem(c, byId)).join('')}</div>` : '<p class="muted pad">찾는 생각이 없어요. 다른 낱말로 찾아보세요.</p>';
+};
+function renderThoughts(r, { cards, byId }) {
+  const head = `<header class="top"><div class="grow"><h1 class="page">생각</h1></div></header>`;
+  if (!cards.length) return `${head}<div class="empty"><div class="art">${icon('bulb')}</div><b>아직 새긴 생각이 없어요</b>
+      <p>가운데 + 버튼으로 첫 생각을 담아 보세요. 담은 생각은 모두 여기에 모여요.</p>
+      <button class="btn" type="button" data-add>${icon('plus')}담기</button></div>`;
+  return `${head}<label class="search">${icon('search')}<input id="q" type="search" placeholder="책, 저자, 낱말로 찾기" aria-label="생각 찾기" value="${esc(thoughtQ)}" enterkeyhint="search"></label>
+    <div id="found">${foundHtml(cards, byId)}</div>`;
+}
+bind.thoughts = (r, view, { cards, byId }) => {
+  const q = $('#q', view); if (!q) return;
+  q.oninput = () => { thoughtQ = q.value; $('#found', view).innerHTML = foundHtml(cards, byId); };
+  q.onkeydown = (e) => { if (e.key === 'Enter') q.blur(); };
+};
+
+/* ── 생각 한 장 ── */
+function renderCard(r, { cards, byId }) {
+  const c = cards.find((x) => x.id === r.arg);
+  if (!c) { replace('#/thoughts'); return null; }
+  const s = c.source || {};
+  const names = lineNames(s.type);
+  const book = byId.get(s.bookId);
+  const body = !mine(c)
+    ? `<section class="card soft"><h2>내 말로 새겨 볼까요</h2><p class="muted">이 문장이 무슨 뜻인지, 내 삶 어디에 닿는지 한 줄만 적어도 충분해요.</p>
+        <div class="btns"><a class="btn" href="#/write/${c.id}" data-push>${icon('pen')}새기기</a></div></section>`
+    : c.form === 'three'
+      ? `<dl class="lines">${c.lines.map((l, i) => (l ? `<div><dt>${names[i]}</dt><dd>${esc(l)}</dd></div>` : '')).join('')}</dl>`
+      : `<p class="big">${esc(c.text)}</p>`;
+  const edited = c.updatedAt && dk(new Date(c.updatedAt)) !== dk(new Date(c.createdAt));
+  return `<header class="bar"><button class="icon-btn" type="button" data-back="#/thoughts" aria-label="뒤로">${icon('back')}</button><h1></h1>
+      <a class="icon-btn" href="#/write/${c.id}" data-push aria-label="고치기">${icon('pen')}</a></header>
+    <p class="src lg">${icon(srcIcon(c))}${book ? `<a href="#/book/${book.id}" data-push>${esc(srcLabel(c, byId))}</a>` : `<span>${esc(srcLabel(c, byId))}</span>`}</p>
+    ${s.type === 'book' && s.quote ? `<blockquote class="q lg">${esc(s.quote)}</blockquote>` : ''}
+    ${body}
+    <div class="group meta">
+      <div class="row"><div class="grow">담은 날</div><span class="muted">${md(c.createdAt)} ${WEEK[new Date(c.createdAt).getDay()]}요일</span></div>
+      ${edited ? `<div class="row"><div class="grow">고친 날</div><span class="muted">${md(c.updatedAt)}</span></div>` : ''}
+    </div>
+    <button class="text-btn danger" type="button" id="delCard">이 생각 지우기</button>`;
+}
+bind.card = (r, view) => {
+  $('#delCard', view).onclick = () => openSheet('confirm', {
+    title: '이 생각을 지울까요?', body: '지우면 되돌릴 수 없어요.', ok: '지우기',
+    run: async () => { await DB.del('cards', r.arg); toast('지웠어요'); leave('#/thoughts'); },
+  });
+};
+
+/* ── 쓰기: 생각 바로 쓰기, 책 문장 담기, 고치기 ── */
+// 쓰던 새 글은 기기에 임시로 남겨 두어, 뒤로 가거나 앱이 닫혀도 이어 쓸 수 있게 한다
+let draft = null, restored = false;
+const freshDraft = (kind, bookId) => ({
+  id: null, kind, form: 'free', text: '', lines: ['', '', ''],
+  source: { type: kind === 'quote' ? 'book' : 'none', bookId: bookId || null, title: '', quote: '', page: '', who: '' },
+});
+const dirty = (d) => !!(d && (d.text.trim() || d.lines.some((l) => l.trim()) || d.source.quote.trim() || d.source.who.trim()));
+const keepDraft = () => { if (draft && !draft.id) { if (dirty(draft)) store.set('draft', draft); else store.del('draft'); } };
+
+function renderWrite(r, { cards }) {
+  restored = false;
+  if (r.arg) {
+    const c = cards.find((x) => x.id === r.arg);
+    if (!c) { replace('#/thoughts'); return null; }
+    draft = { id: c.id, kind: c.source?.type === 'book' ? 'quote' : 'free', form: c.form || 'free', text: c.text || '',
+      lines: [...(c.lines || []), '', '', ''].slice(0, 3),
+      source: { type: 'none', bookId: null, title: '', quote: '', who: '', ...c.source, page: String(c.source?.page || '') } };
+  } else {
+    const saved = store.get('draft');
+    if (saved?.shared) { delete saved.shared; draft = saved; keepDraft(); }
+    else if (dirty(saved)) { draft = saved; restored = true; }
+    else draft = freshDraft(r.q.get('kind') === 'quote' ? 'quote' : 'free', r.q.get('book'));
+  }
+  const title = draft.id ? '고치기' : draft.kind === 'quote' ? '문장 담기' : '생각 쓰기';
+  return `<header class="bar"><button class="icon-btn" type="button" data-back aria-label="닫기">${icon('x')}</button><h1>${title}</h1>
+      <button class="save-btn" type="button" id="save">저장</button></header>
+    <div id="wbody"></div>`;
+}
+function writeBody(byId) {
+  const d = draft, s = d.source;
+  const book = byId.get(s.bookId);
+  const names = lineNames(s.type);
+  const bookBtn = book
+    ? `${cover(book, 'sm')}<span class="grow"><b>${esc(book.title)}</b><small>${esc(book.author || '다른 책 고르기')}</small></span>`
+    : `<span class="cv sm add">${icon('plus')}</span><span class="grow"><b>책 고르기</b><small>책장에서 고르거나 새로 적어요</small></span>`;
+  return `${restored ? `<p class="note">쓰던 글을 이어서 써요<button type="button" id="fresh">새로 쓰기</button></p>` : ''}
+    <p class="lbl">어디서 떠올랐나요</p>
+    <div class="chips" role="radiogroup" aria-label="출처">${SOURCES.map(([k, l]) => `<button type="button" role="radio" aria-checked="${k === s.type}" class="${k === s.type ? 'on' : ''}" data-src="${k}">${l}</button>`).join('')}</div>
+    ${s.type === 'book' ? `<button class="field-btn" type="button" id="pickBook">${bookBtn}${icon('next')}</button>
+      <label class="field"><span>마음에 닿은 문장</span><textarea id="quote" rows="3" placeholder="붙여넣거나 직접 적어요">${esc(s.quote)}</textarea></label>
+      <label class="field page"><span>쪽</span><input id="page" inputmode="numeric" maxlength="5" placeholder="선택" value="${esc(s.page)}"></label>` : ''}
+    ${s.type === 'person' ? `<label class="field"><span>누구와 나눈 말인가요</span><input id="who" maxlength="30" placeholder="예: 아이, 팀장님" value="${esc(s.who)}"></label>` : ''}
+    <div class="lbl-row"><p class="lbl">내 말로</p>${seg('form', d.form, [['free', '자유롭게'], ['three', '세 줄']])}</div>
+    ${d.form === 'three'
+      ? names.map((n, i) => `<label class="field line"><span><em>${i + 1}</em>${n}</span><textarea data-line="${i}" rows="1"${i === 2 ? ' placeholder="작게, 오늘 할 수 있는 것으로"' : ''}>${esc(d.lines[i])}</textarea></label>`).join('')
+      : `<textarea id="text" class="big-ta" rows="5" aria-label="내 생각" placeholder="${s.type === 'book' ? '이 문장이 내게 무슨 뜻인지 적어요' : '떠오른 생각을 그대로 적어요'}">${esc(d.text)}</textarea>`}
+    <p class="hint">${d.form === 'three' ? '한 줄만 써도 저장돼요. 세 번째 줄은 해 볼 한 가지로 남아요.' : s.type === 'book' ? '내 생각은 나중에 써도 돼요. 문장만 먼저 담아 둘 수 있어요.' : '키보드의 마이크를 누르면 말로도 쓸 수 있어요.'}</p>`;
+}
+bind.write = (r, view, data) => {
+  const wb = $('#wbody', view);
+  const paint = (focus) => {
+    wb.innerHTML = writeBody(data.byId);
+    const d = draft, s = d.source;
+    $$('[data-src]', wb).forEach((b) => b.onclick = () => { s.type = b.dataset.src; keepDraft(); paint(); });
+    $$('[data-form]', wb).forEach((b) => b.onclick = () => {
+      if (b.dataset.form === d.form) return;
+      // 자유 글과 세 줄을 오가도 쓴 글은 잃지 않는다
+      if (b.dataset.form === 'three' && d.text.trim() && !d.lines.some((l) => l.trim())) d.lines[1] = d.text.trim();
+      if (b.dataset.form === 'free' && !d.text.trim()) d.text = d.lines.filter((l) => l.trim()).join('\n');
+      d.form = b.dataset.form; keepDraft(); paint();
+    });
+    const on = (sel, fn) => { const el = $(sel, wb); if (el) el.oninput = () => { fn(el.value, el); keepDraft(); }; };
+    on('#quote', (v) => { s.quote = v; });
+    on('#page', (v, el) => { s.page = v.replace(/\D/g, ''); if (el.value !== s.page) el.value = s.page; });
+    on('#who', (v) => { s.who = v; });
+    on('#text', (v) => { d.text = v; });
+    $$('[data-line]', wb).forEach((el) => el.oninput = () => { d.lines[+el.dataset.line] = el.value; keepDraft(); });
+    const pick = $('#pickBook', wb);
+    if (pick) pick.onclick = async () => {
+      const { books } = await load();
+      const choose = (b) => { s.bookId = b.id; s.title = b.title; data.byId.set(b.id, b); keepDraft(); closeSheet(); paint(); };
+      openSheet(books.length ? 'pickbook' : 'newbook', { books, status: 'reading', choose });
+    };
+    const fresh = $('#fresh', wb);
+    if (fresh) fresh.onclick = () => { store.del('draft'); draft = freshDraft(r.q.get('kind') === 'quote' ? 'quote' : 'free', r.q.get('book')); restored = false; paint(true); };
+    if (focus) $('#quote, #text, [data-line]', wb)?.focus();
+  };
+  paint(!restored && !draft.id);
+  $('#save', view).onclick = async () => {
+    const d = draft, s = d.source;
+    const lines = d.lines.map((l) => l.trim());
+    const text = d.text.trim();
+    const quote = s.type === 'book' ? s.quote.trim() : '';
+    if (!(d.form === 'three' ? lines.some(Boolean) : text) && !quote) { toast('한 줄은 적어 주세요'); return; }
+    const now = Date.now();
+    const old = d.id ? await DB.get('cards', d.id) : null;
+    const src = { type: s.type };
+    if (s.type === 'book') Object.assign(src, { bookId: s.bookId || null, title: data.byId.get(s.bookId)?.title || s.title || '', quote, page: s.page ? +s.page : '' });
+    if (s.type === 'person') src.who = s.who.trim();
+    const todoText = d.form === 'three' ? lines[2] : '';
+    const card = {
+      // 다시 꺼낼 날(7일·30일 뒤)은 처음 담은 날 기준으로 정해 두고 고쳐도 바꾸지 않는다
+      ...(old || { id: DB.id(), createdAt: now, adds: [], r7: addDays(now, 7), r30: addDays(now, 30) }),
+      form: d.form,
+      text: d.form === 'free' ? text : '',
+      lines: d.form === 'three' ? lines : [],
+      source: src,
+      updatedAt: now,
+      // 해 볼 한 가지가 그대로면 했는지 기록을 지키고, 바뀌면 새로 해 볼 일로 둔다
+      todo: todoText ? (old?.todo?.text === todoText ? old.todo : { text: todoText, status: 'open', at: null }) : null,
+    };
+    await DB.put('cards', card);
+    if (!d.id) store.del('draft');
+    draft = null;
+    toast(d.id ? '고쳤어요' : '새겼어요');
+    if (d.id) back('#/card/' + card.id); else replace('#/card/' + card.id);
+  };
+};
 
 /* ── 돌아보기 ── */
 function renderReview(r, { cards }) {
   const now = new Date(); const ym = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
   const month = cards.filter((c) => dk(new Date(c.createdAt)).startsWith(ym));
-  const did = cards.filter((c) => c.todo?.status === 'done' && dk(new Date(c.todo.at)).startsWith(ym)).length;
-  const w = weekDays(cards);
+  const did = cards.filter((c) => c.todo?.status === 'done' && c.todo.at && dk(new Date(c.todo.at)).startsWith(ym)).length;
   return `<header class="top"><div class="grow"><div class="date">${now.getMonth() + 1}월</div><h1 class="page">돌아보기</h1></div></header>
     <div class="stats">
       <div class="stat"><b>${month.length}</b><span>이번 달 새긴 생각</span></div>
       <div class="stat ok"><b>${did}</b><span>이번 달 해 본 일</span></div>
     </div>
-    <section class="card"><div class="sec-h" style="margin:0"><h2 style="font-size:.9375rem">이번 주 새긴 날</h2><span class="muted" style="color:var(--ok);font-weight:600">${w.filter((d) => d.on).length}일</span></div>${weekHtml(w)}</section>
+    ${weekCard(cards)}
     ${cards.length ? '' : '<p class="foot-note">생각을 담으면 이곳에 숫자가 쌓여요.</p>'}`;
 }
 
 /* ── 설정 ── */
-const seg = (name, cur, opts) => `<div class="seg" role="radiogroup">${opts.map(([v, l]) => `<button type="button" role="radio" aria-checked="${v === cur}" class="${v === cur ? 'on' : ''}" data-${name}="${v}">${l}</button>`).join('')}</div>`;
 function renderSettings() {
   return `<header class="bar"><button class="icon-btn" type="button" data-back="#/" aria-label="뒤로">${icon('back')}</button><h1>설정</h1></header>
     <p class="group-t">화면</p>
@@ -228,34 +476,97 @@ bind.settings = async (r, view) => {
   if (el) el.textContent = kept ? '이 폰 안에만 저장돼요 · 지워지지 않게 보호 중' : '이 폰 안에만 저장돼요';
 };
 
-/* ── 담기 시트 ── */
-function sheetHtml(kind) {
-  if (kind === 'add') return `<h2 id="sheetT">무엇을 담을까요?</h2>
-    <button class="pick" type="button" disabled><span class="ic">${icon('pen')}</span><span class="grow"><b>생각 바로 쓰기<span class="soon">다음 단계</span></b><small>책 문장 없이 떠오른 생각을 바로 적어요</small></span></button>
-    <button class="pick" type="button" disabled><span class="ic">${icon('quote')}</span><span class="grow"><b>책 문장 담기<span class="soon">다음 단계</span></b><small>붙여넣거나 공유로 받은 문장을 내 말로 새겨요</small></span></button>
-    <div class="btns"><button class="btn ghost" type="button" data-close>닫기</button></div>`;
-  return '';
+const VIEWS = { '': renderToday, shelf: renderShelf, book: renderBook, thoughts: renderThoughts, card: renderCard, write: renderWrite, review: renderReview, settings: renderSettings };
+
+/* ── 시트: 담기, 책 고르기, 책 직접 넣기, 확인 ── */
+let sheetCtx = null, sheetOpen = null;
+const SHEETS = {
+  add: () => `<h2 id="sheetT">무엇을 담을까요?</h2>
+    <button class="pick" type="button" data-go="#/write?kind=free"><span class="ic">${icon('pen')}</span><span class="grow"><b>생각 바로 쓰기</b><small>책 문장 없이 떠오른 생각을 바로 적어요</small></span></button>
+    <button class="pick" type="button" data-go="#/write?kind=quote"><span class="ic">${icon('quote')}</span><span class="grow"><b>책 문장 담기</b><small>붙여넣거나 공유로 받은 문장을 내 말로 새겨요</small></span></button>
+    <div class="btns"><button class="btn ghost" type="button" data-close>닫기</button></div>`,
+  pickbook: ({ books }) => `<h2 id="sheetT">어느 책인가요?</h2>
+    <div class="group pick-list">${[...books].sort((a, b) => (b.status === 'reading') - (a.status === 'reading')).map((b) => bookRow(b, 0, 'button')).join('')}</div>
+    <button class="pick slim" type="button" id="toNew"><span class="ic">${icon('plus')}</span><span class="grow"><b>새 책 적기</b></span></button>`,
+  newbook: ({ status }) => `<h2 id="sheetT">책 넣기</h2>
+    <label class="field"><span>제목</span><input id="nbTitle" maxlength="120" autocomplete="off" enterkeyhint="next" autofocus></label>
+    <label class="field"><span>지은이</span><input id="nbAuthor" maxlength="80" autocomplete="off" enterkeyhint="done" placeholder="선택"></label>
+    ${seg('nbs', status || 'reading', STATUS)}
+    <p class="hint">바코드와 제목으로 찾기는 국립중앙도서관 연결이 끝나면 열려요.</p>
+    <div class="btns"><button class="btn ghost" type="button" data-close>닫기</button><button class="btn" type="button" id="nbSave">넣기</button></div>`,
+  confirm: ({ title, body, ok }) => `<h2 id="sheetT">${esc(title)}</h2><p class="muted sheet-p">${esc(body)}</p>
+    <div class="btns"><button class="btn ghost" type="button" data-close>그만두기</button><button class="btn danger" type="button" id="okBtn">${esc(ok)}</button></div>`,
+};
+const SHEET_BIND = {
+  add: (el) => $$('[data-go]', el).forEach((b) => b.onclick = () => fromSheet(b.dataset.go)),
+  pickbook: (el, ctx) => {
+    $$('[data-pick]', el).forEach((b) => b.onclick = () => ctx.choose(ctx.books.find((x) => x.id === b.dataset.pick)));
+    $('#toNew', el).onclick = () => paintSheet('newbook');
+  },
+  newbook: (el, ctx) => {
+    let status = ctx.status || 'reading';
+    $$('[data-nbs]', el).forEach((b) => b.onclick = () => {
+      status = b.dataset.nbs;
+      $$('[data-nbs]', el).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); });
+    });
+    $('#nbTitle', el).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#nbAuthor', el).focus(); } };
+    $('#nbSave', el).onclick = async () => {
+      const title = $('#nbTitle', el).value.trim();
+      if (!title) { toast('제목을 적어 주세요'); $('#nbTitle', el).focus(); return; }
+      const now = Date.now();
+      const b = { id: DB.id(), isbn: '', title, author: $('#nbAuthor', el).value.trim(), publisher: '', cover: '', status, page: 0, pages: 0,
+        startedAt: status === 'reading' ? now : null, doneAt: status === 'done' ? now : null, oneLine: '', createdAt: now };
+      await DB.put('books', b);
+      toast('책장에 넣었어요');
+      if (ctx.choose) ctx.choose(b);
+      else { shelfTab = status; closeSheet(); ctx.done?.(); }
+    };
+  },
+  confirm: (el, ctx) => { $('#okBtn', el).onclick = () => ctx.run(); },
+};
+function paintSheet(kind) {
+  sheetOpen = kind;
+  const body = $('#sheetBody');
+  body.innerHTML = SHEETS[kind](sheetCtx);
+  SHEET_BIND[kind]?.(body, sheetCtx);
+  ($('[autofocus]', body) || $('.pick, .bk, .btn', body))?.focus({ preventScroll: true });
 }
-function openSheet(kind) {
+function openSheet(kind, ctx = {}) {
+  sheetCtx = { ...ctx, kind };
   history.pushState({ lvl: lvl() + 1, sheet: kind }, '', location.hash);
   syncSheet();
 }
 function closeSheet() { if (history.state?.sheet) history.back(); else syncSheet(); }
 function syncSheet() {
   const sh = $('#sheet'); const kind = history.state?.sheet;
-  if (kind) {
-    $('#sheetBody').innerHTML = sheetHtml(kind);
+  // 앞으로 가기로 되살아난 시트처럼 내용이 없는 시트는 열지 않는다
+  if (kind && sheetCtx?.kind === kind) {
+    if (!sheetOpen) paintSheet(kind); // 열려 있는 시트는 다시 그리지 않는다(쓰던 글 보존)
     sh.hidden = false; document.body.classList.add('locked');
     requestAnimationFrame(() => sh.classList.add('on'));
-    $('.pick:not(:disabled), .btn', sh)?.focus({ preventScroll: true });
-  } else if (!sh.hidden) {
+  } else if (sheetOpen || !sh.hidden) {
+    sheetOpen = null;
     sh.classList.remove('on'); document.body.classList.remove('locked');
-    setTimeout(() => { if (!history.state?.sheet) sh.hidden = true; }, 240);
+    setTimeout(() => { if (!sheetOpen) sh.hidden = true; }, 240);
   }
+}
+
+/* ── 다른 앱에서 공유로 받은 글: 문장 담기로 바로 연다 ── */
+function takeShare() {
+  const sp = new URLSearchParams(location.search);
+  if (!sp.has('text') && !sp.has('title')) return;
+  const text = [sp.get('text'), sp.get('title')].find((v) => v && v.trim());
+  history.replaceState({ lvl: 0 }, '', '/#/');
+  if (!text) return;
+  const d = freshDraft('quote');
+  d.source.quote = text.trim().slice(0, 2000);
+  store.set('draft', { ...d, shared: true });
+  if (store.get('intro')) history.pushState({ lvl: 1 }, '', '#/write?kind=quote');
 }
 
 /* ── 시작 ── */
 applyLook();
 if (history.state?.sheet) history.replaceState({ lvl: lvl() }, '', location.hash); // 새로 열면 시트는 닫힌 채로
+takeShare();
 route();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
