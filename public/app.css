@@ -56,7 +56,8 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 
 /* 버튼 */
 .btns { display: flex; gap: 8px; margin-top: 14px; }
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; padding: 0 18px; border-radius: 14px; border: 0; font-weight: 700; font-size: 0.9375rem; background: var(--ac); color: var(--on-ac); flex: 1; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; padding: 0 18px; border-radius: 14px; border: 0; font-weight: 700; font-size: 0.9375rem; background: var(--ac); color: var(--on-ac); }
+.btns .btn { flex: 1; }
 .btn:active { filter: brightness(.94); }
 .btn:disabled { opacity: .45; cursor: default; filter: none; }
 .btn.line { background: transparent; color: var(--tx); border: 1px solid var(--ln); font-weight: 500; }
@@ -120,6 +121,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .points b { display: block; font-size: 0.9375rem; }
 .points span { color: var(--sub); font-size: 0.875rem; }
 .intro .grow { flex: 1; }
+.intro #start { width: 100%; }
 .intro .fine { color: var(--sub); font-size: 0.8125rem; text-align: center; margin: 12px 0 0; }
 .intro .fine a { text-decoration: underline; }
 
