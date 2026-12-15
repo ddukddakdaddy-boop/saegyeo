@@ -208,7 +208,8 @@ let shelfTab = 'reading', shelfQ = null;
 const hash = (s) => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 const spineSize = (t) => { const n = (t || '').replace(/\s/g, '').length; return n <= 14 ? 0.78 : n <= 26 ? 0.72 : 0.66; };
 function spine(b, n) {
-  const h = hash(b.id), ht = 124 + (h % 29);
+  // 긴 제목은 키 큰 책등에 써서 줄 수를 줄인다
+  const h = hash(b.id), long = (b.title || '').replace(/\s/g, '').length > 10, ht = long ? 142 + (h % 11) : 124 + (h % 29);
   return `<a class="bs${b.cover ? ' has-ci' : ''}" href="#/book/${b.id}" data-push data-n="${n || 0}" aria-label="${esc(b.title)}, ${esc(b.author || '지은이 모름')}, 담은 생각 ${n || 0}개">
     <span class="sp t${h % 8}" style="--h:${ht}px;--fs:${spineSize(b.title)}rem">${b.cover ? `<img class="ci" src="${esc(b.cover)}" alt="" loading="lazy">` : ''}<i class="bd"></i>
     <b class="tt">${esc(b.title)}</b><span class="ft"><small class="au">${esc(b.author || '')}</small>${n ? `<em class="n">${n}</em>` : ''}</span></span></a>`;

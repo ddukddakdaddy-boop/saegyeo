@@ -1,7 +1,0 @@
-<!doctype html><meta charset="utf-8"><title>seed</title><script src="/db.js"></script><script>
-(async()=>{const T=['아주 작은 습관의 힘|제임스 클리어|5','완벽한 원시인|자청|3','데미안|헤르만 헤세|2','사피엔스|유발 하라리|0','어린 왕자|생텍쥐페리|4','역행자|자청|1','총 균 쇠|재레드 다이아몬드|2','나미야 잡화점의 기적|히가시노 게이고|1','참을 수 없는 존재의 가벼움|밀란 쿤데라|0','불편한 편의점|김호연|0','해리 포터와 마법사의 돌|J.K. 롤링|1','세상에서 가장 긴 제목을 가진 책이 있다면 이 정도일까요 시험용 제목|시험|0','미움받을 용기|기시미 이치로|0','코스모스|칼 세이건|2','모모|미하엘 엔데|3'];
-const now=Date.now();let i=0;for(const r of T){const [t,a,n]=r.split('|');const id=DB.id();const at=now-(i>9?400:i*3)*864e5;
-await DB.put('books',{id,title:t,author:a,status:i===1?'reading':'done',cover:'',createdAt:at,doneAt:i===1?null:at,startedAt:null,oneLine:''});
-for(let k=0;k<+n;k++)await DB.put('cards',{id:DB.id(),text:'시험 생각 '+k,form:'free',source:{type:'book',bookId:id},createdAt:now-k*1000,adds:[]});i++;}
-localStorage.setItem('sg.intro','1');location.href='/#/shelf';})();
-</script>
