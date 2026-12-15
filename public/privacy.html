@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>개인정보 처리방침 - 싹다새겨</title>
+<link rel="icon" href="/icon-192.png">
+<link rel="stylesheet" href="/fonts/pretendard.css">
+<style>
+:root{--bg:#FAF8F5;--sf:#FFFFFF;--ln:#ECE7E1;--tx:#1F1B18;--sb:#6B635C;--ac:#B4472E;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#141210;--sf:#1E1B18;--ln:#2E2A26;--tx:#F2EEE9;--sb:#A79F97;--ac:#E2795E;color-scheme:dark}}
+:root[data-theme="light"]{--bg:#FAF8F5;--sf:#FFFFFF;--ln:#ECE7E1;--tx:#1F1B18;--sb:#6B635C;--ac:#B4472E;color-scheme:light}
+:root[data-theme="dark"]{--bg:#141210;--sf:#1E1B18;--ln:#2E2A26;--tx:#F2EEE9;--sb:#A79F97;--ac:#E2795E;color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:'Pretendard Variable',Pretendard,system-ui,sans-serif;line-height:1.75;letter-spacing:-.01em;word-break:keep-all;overflow-wrap:anywhere}
+main{max-width:640px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:22px;font-weight:800;margin:0 0 4px}
+h2{font-size:16px;font-weight:700;margin:28px 0 6px}
+p,li,td,th{font-size:14.5px}
+.sb{color:var(--sb);font-size:13px}
+.card{background:var(--sf);border:1px solid var(--ln);border-radius:14px;padding:14px 16px;margin-top:16px}
+a{color:var(--ac)}
+ul{padding-left:18px;margin:6px 0}
+table{border-collapse:collapse;width:100%;margin-top:6px}
+th,td{border:1px solid var(--ln);padding:6px 8px;text-align:left;vertical-align:top}
+th{background:var(--sf);font-weight:700}
+</style>
+<script>
+  (function () { try { var t = JSON.parse(localStorage.getItem('sg.theme')); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {} })();
+</script>
+</head>
+<body>
+<main>
+<p class="sb"><a href="/" onclick="if(history.length>1){history.back();return false}">싹다새겨로 돌아가기</a></p>
+<h1>개인정보 처리방침</h1>
+<p class="sb">시행일 2026년 12월 15일 · 운영 뚝딱대디</p>
+
+<div class="card">
+<p style="margin:0">내가 담은 책, 문장, 생각과 실천 기록은 이 휴대폰 안에만 저장돼요. 싹다새겨 서버에 저장하지 않고, 운영자도 볼 수 없습니다. 로그인도 없어요.</p>
+</div>
+
+<h2>1. 처리하는 정보</h2>
+<ul>
+<li><b>내 기록</b>: 책장에 넣은 책, 담은 문장과 생각, 덧쓴 글, 실천 기록, 표지 사진(휴대폰 안에만 저장)</li>
+<li><b>책 찾기 검색어</b>: 책 제목이나 바코드(ISBN)로 책을 찾을 때만. 책 정보를 받아 오는 데 쓰고, 누가 찾았는지와 연결하지 않습니다.</li>
+<li><b>뜻 계산을 위한 글</b>: '생각 잇기'로 비슷한 생각을 찾을 때, 쓴 글이 뜻을 숫자로 바꾸는 계산을 위해 잠시 서버로 전송됩니다. 계산이 끝나면 바로 버리고 저장하지 않습니다. 비교는 휴대폰 안에서 합니다.</li>
+<li><b>알림 받을 주소와 알림 설정</b>: 알림을 켤 때만, 휴대폰 브라우저가 만들어 주는 알림 전용 주소와 알림 시각·근무 패턴, 오늘 새겼는지 여부. 이름이나 연락처와 연결되지 않습니다.</li>
+</ul>
+
+<h2>2. 이용 목적</h2>
+<ul>
+<li>책 제목·저자·표지 같은 책 정보 보여 주기</li>
+<li>뜻이 비슷한 예전 생각 찾아 주기</li>
+<li>정한 시각에 알림 보내기, 이미 새긴 날은 알림 건너뛰기</li>
+</ul>
+<p>알림에는 내 기록을 담아 보내지 않습니다. 알림에 보이는 글은 휴대폰이 스스로 고릅니다.</p>
+
+<h2>3. 보관 기간</h2>
+<ul>
+<li>내 기록: 앱에서 지우거나 앱 데이터를 지울 때까지(휴대폰 안)</li>
+<li>책 찾기 검색어와 뜻 계산용 글: 보관하지 않음(처리 즉시 버림). 찾은 책의 공개 서지 정보만 다시 부르지 않도록 서버에 남겨 둡니다.</li>
+<li>알림 받을 주소와 설정: 알림을 끄면 바로 삭제, 90일 동안 앱을 열지 않으면 삭제</li>
+</ul>
+
+<h2>4. 처리를 맡기는 곳과 국외 이전</h2>
+<p>해당 기능을 쓸 때만 아래 곳이 정보를 처리하며, Cloudflare 서버는 국외(미국 등)에 있을 수 있습니다. 정보는 기능을 쓸 때 인터넷으로 전송됩니다.</p>
+<table>
+<tr><th>받는 곳</th><th>항목</th><th>목적</th><th>보유 기간</th></tr>
+<tr><td>Cloudflare, Inc.</td><td>책 찾기 검색어, 뜻 계산용 글, 알림 받을 주소와 설정</td><td>서비스 호스팅, 뜻 계산, 알림 예약</td><td>3항과 같음</td></tr>
+<tr><td>국립중앙도서관</td><td>책 찾기 검색어(싹다새겨 서버가 대신 전달)</td><td>책 정보 조회</td><td>도서관 방침에 따름</td></tr>
+<tr><td>휴대폰 브라우저의 알림 서비스(예: Google)</td><td>알림 받을 주소</td><td>알림 전달</td><td>각 회사의 방침에 따름</td></tr>
+</table>
+
+<h2>5. 카메라</h2>
+<p>책 바코드를 찍거나 표지 사진을 찍을 때만 카메라를 씁니다. 바코드는 휴대폰 안에서 읽고, 사진은 서버로 보내지 않고 휴대폰 안에 줄여서 저장합니다.</p>
+
+<h2>6. 제3자 제공</h2>
+<p>법령에 따른 요청이 있는 경우를 제외하고 개인정보를 제3자에게 제공하지 않습니다. 광고 목적으로 이용하지 않습니다.</p>
+
+<h2>7. 내 기록 옮기기와 지우기</h2>
+<p>설정의 백업 파일 받기로 기록을 파일 하나로 받아, 다른 휴대폰에서 불러올 수 있습니다. 기록은 각 화면에서 지울 수 있고, 앱을 지우거나 앱 데이터를 지우면 모두 사라집니다. 서버에 남은 알림 정보는 설정에서 알림을 끄면 삭제됩니다.</p>
+
+<h2>8. 문의</h2>
+<p>ddukddakdaddy@gmail.com</p>
+</main>
+</body>
+</html>
