@@ -2,7 +2,7 @@
 /* 싹다새겨: 읽은 책과 떠오른 생각을 내 말로 새기고, 7일·30일 뒤 다시 꺼내 보는 앱.
    기록은 이 폰(IndexedDB)에만 저장한다. 서버에는 책 찾기와 알림 구독만 간다. */
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 
 /* ── 작은 도구 ── */
 const $ = (s, el = document) => el.querySelector(s);
@@ -200,24 +200,90 @@ function renderToday(r, { books, cards, byId }) {
     ${shelf}<div class="gap"></div>${weekCard(cards)}`;
 }
 
-/* ── 책장 ── */
+/* ── 책장: 책등이 꽂힌 선반. 줄마다 생각을 가장 많이 담은 책은 표지가 보이게 세운다 ── */
 const STATUS = [['reading', '읽는 중'], ['done', '다 읽음'], ['want', '읽고 싶음']];
-let shelfTab = 'reading';
+const SORTS = [['done', '다 읽은 순'], ['title', '제목 순'], ['many', '생각 많은 순']];
+let shelfTab = 'reading', shelfQ = null;
+// 책마다 늘 같은 색·높이가 나오도록 id로 정한다(표지 색 뽑기는 표지 그림이 생기면 붙인다)
+const hash = (s) => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+const spineSize = (t) => { const n = (t || '').replace(/\s/g, '').length; return n <= 14 ? 0.78 : n <= 26 ? 0.72 : 0.66; };
+function spine(b, n) {
+  const h = hash(b.id), ht = 124 + (h % 29);
+  return `<a class="bs${b.cover ? ' has-ci' : ''}" href="#/book/${b.id}" data-push data-n="${n || 0}" aria-label="${esc(b.title)}, ${esc(b.author || '지은이 모름')}, 담은 생각 ${n || 0}개">
+    <span class="sp t${h % 8}" style="--h:${ht}px;--fs:${spineSize(b.title)}rem">${b.cover ? `<img class="ci" src="${esc(b.cover)}" alt="" loading="lazy">` : ''}<i class="bd"></i>
+    <b class="tt">${esc(b.title)}</b><span class="ft"><small class="au">${esc(b.author || '')}</small>${n ? `<em class="n">${n}</em>` : ''}</span></span></a>`;
+}
+const shelfBox = (list, n) => `<div class="cab"><div class="shelf">${list.map((b) => spine(b, n.get(b.id))).join('')}
+  <button class="bs add" type="button" data-newbook aria-label="책 넣기"><span class="slot">${icon('plus')}</span></button></div></div>`;
+function shelfBody(list, n) {
+  if (shelfTab !== 'done') return shelfBox(list, n);
+  const sort = store.get('shelfSort', 'done');
+  const at = (b) => b.doneAt || b.createdAt;
+  if (sort === 'title') return shelfBox([...list].sort((a, b) => a.title.localeCompare(b.title, 'ko')), n);
+  if (sort === 'many') return shelfBox([...list].sort((a, b) => (n.get(b.id) || 0) - (n.get(a.id) || 0) || at(b) - at(a)), n);
+  // 다 읽은 순: 읽은 해마다 칸을 나눈다
+  const years = new Map();
+  [...list].sort((a, b) => at(b) - at(a)).forEach((b) => { const y = new Date(at(b)).getFullYear(); years.set(y, [...(years.get(y) || []), b]); });
+  return [...years].map(([y, bs]) => `<p class="yr">${y}년<span>${bs.length}권</span></p>${shelfBox(bs, n)}`).join('');
+}
 function renderShelf(r, { books, cards }) {
   const list = books.filter((b) => b.status === shelfTab);
   const n = countBy(cards);
+  const top = `<header class="top"><div class="grow"><h1 class="page">책장</h1></div>
+    <button class="icon-btn" type="button" id="shelfFind" aria-label="책장에서 찾기" aria-expanded="${shelfQ != null}">${icon(shelfQ != null ? 'x' : 'search')}</button></header>`;
+  const find = shelfQ != null ? `<label class="search">${icon('search')}<input id="sq" type="search" placeholder="제목이나 지은이로 찾기" aria-label="책 찾기" value="${esc(shelfQ)}" enterkeyhint="search"></label>` : '';
   const tabs = `<div class="seg tabs3" role="tablist">${STATUS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${k === shelfTab}" class="${k === shelfTab ? 'on' : ''}" data-shelf="${k}">${l} ${books.filter((b) => b.status === k).length}</button>`).join('')}</div>`;
-  const body = list.length
-    ? `<div class="group">${list.map((b) => bookRow(b, n.get(b.id))).join('')}</div>
-       <div class="btns"><button class="btn line" type="button" data-newbook>${icon('plus')}책 넣기</button></div>`
-    : `<div class="empty"><div class="art">${icon('shelf')}</div><b>${books.length ? '이 칸은 비어 있어요' : '책장이 비어 있어요'}</b>
-        <p>읽고 있는 책, 다 읽은 책, 읽고 싶은 책을 넣어 두세요.</p>
-        <button class="btn" type="button" data-newbook>${icon('plus')}책 넣기</button></div>`;
-  return `<header class="top"><div class="grow"><h1 class="page">책장</h1></div></header>${tabs}${body}`;
+  if (!list.length) return `${top}${find}${tabs}<div id="shelfBody"><div class="empty"><div class="art">${icon('shelf')}</div><b>${books.length ? '이 칸은 비어 있어요' : '책장이 비어 있어요'}</b>
+      <p>읽고 있는 책, 다 읽은 책, 읽고 싶은 책을 넣어 두세요.</p>
+      <button class="btn" type="button" data-newbook>${icon('plus')}책 넣기</button></div></div>`;
+  const sum = list.reduce((t, b) => t + (n.get(b.id) || 0), 0);
+  const sort = shelfTab === 'done' ? `<label class="sort"><span>${SORTS.find(([k]) => k === store.get('shelfSort', 'done'))[1]}</span>${icon('down')}
+      <select id="shelfSort" aria-label="정렬">${SORTS.map(([k, l]) => `<option value="${k}"${k === store.get('shelfSort', 'done') ? ' selected' : ''}>${l}</option>`).join('')}</select></label>` : '';
+  return `${top}${find}${tabs}<div id="shelfBody"><div class="shelf-h"><p>${list.length}권${sum ? ` · 담은 생각 ${sum}개` : ''}</p>${sort}</div>${shelfBody(list, n)}</div>`;
 }
-bind.shelf = (r, view) => {
+// 줄을 위에서부터 하나씩 재며 표지 세울 책을 고른다. 표지가 넓어 밀려난 책은 다음 줄에서 다시 잰다.
+function layoutShelves(view) {
+  $$('.shelf', view).forEach((sh) => {
+    const items = $$('.bs:not(.add)', sh);
+    items.forEach((x) => x.classList.remove('face'));
+    let i = 0, lines = 0;
+    while (i < items.length) {
+      const top = items[i].offsetTop;
+      let j = i, best = items[i];
+      while (j < items.length && items[j].offsetTop === top) { if (+items[j].dataset.n > +best.dataset.n) best = items[j]; j++; }
+      best.classList.add('face');
+      while (i < items.length && items[i].offsetTop === top) i++;
+      lines++;
+    }
+    const add = $('.add', sh);
+    if (add && items.length && add.offsetTop !== items[items.length - 1].offsetTop) lines++;
+    sh.classList.toggle('roomy', lines < 2); // 책이 적어도 빈 선반이 하나 더 보이게
+  });
+}
+let shelfResize;
+addEventListener('resize', () => { clearTimeout(shelfResize); shelfResize = setTimeout(() => parse().name === 'shelf' && layoutShelves($('#view')), 150); });
+bind.shelf = (r, view, { books, cards }) => {
+  const n = countBy(cards);
+  const wire = () => $$('[data-newbook]', view).forEach((b) => b.onclick = () => openSheet('newbook', { status: shelfTab, done: route }));
   $$('[data-shelf]', view).forEach((b) => b.onclick = () => { shelfTab = b.dataset.shelf; route(); });
-  $$('[data-newbook]', view).forEach((b) => b.onclick = () => openSheet('newbook', { status: shelfTab, done: route }));
+  $('#shelfFind', view).onclick = () => { shelfQ = shelfQ == null ? '' : null; route(); };
+  const sel = $('#shelfSort', view);
+  if (sel) sel.onchange = () => { store.set('shelfSort', sel.value); route(); };
+  const body = $('#shelfBody', view), keep = body.innerHTML;
+  const q = $('#sq', view);
+  if (q) {
+    const show = () => {
+      const words = shelfQ.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      if (!words.length) { body.innerHTML = keep; wire(); layoutShelves(view); return; }
+      const hit = books.filter((b) => words.every((w) => `${b.title} ${b.author || ''}`.toLowerCase().includes(w)));
+      body.innerHTML = hit.length ? `<div class="group">${hit.map((b) => bookRow(b, n.get(b.id))).join('')}</div>` : '<p class="muted pad">찾는 책이 없어요. 다른 낱말로 찾아보세요.</p>';
+    };
+    q.oninput = () => { shelfQ = q.value; show(); };
+    if (shelfQ.trim()) show();
+    if (!shelfQ) q.focus();
+  }
+  wire();
+  layoutShelves(view);
 };
 
 /* ── 책 한 권 ── */
