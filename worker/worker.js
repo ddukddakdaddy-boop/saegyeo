@@ -1,7 +1,11 @@
-/* 싹다새겨 서버: 국립중앙도서관 ISBN 서지 정보로 책 찾기만 대신 해 준다.
-   인증키(NL_KEY)는 Worker 비밀값으로만 두고 앱에는 내보내지 않는다. 기록은 받지 않는다. */
+/* 싹다새겨 서버: 책 찾기만 대신 해 준다. 기록은 받지 않는다.
+   - 카카오(다음) 책 검색(KAKAO_KEY): 제목 찾기·표지. 받은 정보는 하루만 캐시(카카오 정책: 최신화 없는 영구 저장 금지)
+   - 국립중앙도서관 ISBN 서지(NL_KEY): 바코드 찾기·쪽수, 카카오가 없거나 실패할 때 대신
+   키는 Worker 비밀값으로만 두고 앱에는 내보내지 않는다. */
 const NL = 'https://www.nl.go.kr/seoji/SearchApi.do';
+const KAKAO = 'https://dapi.kakao.com/v3/search/book';
 const DAY = 86400;
+const IMG_HOST = /(^|\.)(kakaocdn\.net|daumcdn\.net|nl\.go\.kr)$/;
 
 const json = (data, status = 200, maxAge = 0) => new Response(JSON.stringify(data), {
   status,
@@ -59,6 +63,34 @@ async function findIsbn(env, isbn) {
   return docs.find((d) => isbn13(d.EA_ISBN) === isbn) || docs[0] || null;
 }
 
+async function kakao(env, params) {
+  if (!env.KAKAO_KEY) return null;
+  const u = new URL(KAKAO);
+  u.search = new URLSearchParams(params);
+  try {
+    const r = await fetch(u, { headers: { authorization: `KakaoAK ${env.KAKAO_KEY}` } });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return Array.isArray(j.documents) ? j.documents : null;
+  } catch { return null; }
+}
+const k13 = (d) => (String(d.isbn || '').split(/\s+/).find((x) => x.length === 13) || isbn13(String(d.isbn || '').split(/\s+/)[0]));
+function fromKakao(d) {
+  const isbn = k13(d);
+  return {
+    isbn,
+    title: clean(d.title),
+    author: (d.authors || []).slice(0, 3).map(clean).join(', '),
+    translator: (d.translators || []).slice(0, 2).map(clean).join(', '),
+    publisher: clean(d.publisher),
+    pages: null,
+    form: '종이책',
+    cover: d.thumbnail ? `/api/cover?isbn=${isbn}` : '',
+    year: String(d.datetime || '').slice(0, 4),
+  };
+}
+const kakaoIsbn = async (env, isbn) => (await kakao(env, { query: isbn, target: 'isbn', size: '1' }))?.find((d) => k13(d) === isbn) || null;
+
 // 제목 찾기: 국립중앙도서관은 "제목에 들어감"으로 찾고 정렬이 날짜뿐이라, 받은 뒤 우리가 다시 줄 세운다
 function rank(q, b) {
   const t = norm(b.title), k = norm(q);
@@ -86,33 +118,46 @@ async function handle(req, env) {
   const p = url.pathname.replace(/^\/api/, '');
   if (req.method !== 'GET') return json({ error: 'method' }, 405);
 
-  if (p === '/ping') return json({ ok: true, key: !!env.NL_KEY });
+  if (p === '/ping') return json({ ok: true, key: !!env.NL_KEY, kakao: !!env.KAKAO_KEY });
 
   if (p === '/book') {
     const isbn = isbn13(url.searchParams.get('isbn'));
     if (!/^(97[89])?\d{9}[\dX]$/.test(isbn)) return json({ error: 'isbn' }, 400);
-    const d = await findIsbn(env, isbn);
-    return d ? json({ book: toBook(d) }, 200, 7 * DAY) : json({ book: null }, 200, DAY);
+    const [d, k] = await Promise.all([findIsbn(env, isbn).catch(() => null), kakaoIsbn(env, isbn)]);
+    if (!d && !k) return json({ book: null }, 200, DAY);
+    const a = d ? toBook(d) : null, b = k ? fromKakao(k) : null;
+    // 국립중앙도서관 정보를 바탕으로, 빈 칸과 표지는 카카오로 채운다
+    const book = a ? { ...a, author: a.author || b?.author || '', translator: a.translator || b?.translator || '', cover: b?.cover || a.cover } : b;
+    return json({ book }, 200, DAY);
   }
 
   if (p === '/search') {
     const q = clean(url.searchParams.get('q')).slice(0, 60);
     if (q.length < 2) return json({ error: 'q' }, 400);
+    const ks = await kakao(env, { query: q, target: 'title', size: '20' });
+    if (ks) {
+      const seen = new Set();
+      const books = ks.map(fromKakao).filter((b) => b.title && b.isbn && !seen.has(b.isbn) && seen.add(b.isbn));
+      return json({ total: books.length, books }, 200, DAY);
+    }
     const { total, docs } = await nl(env, { title: q, page_size: '100' });
     return json({ total, books: search(q, docs) }, 200, DAY);
   }
 
-  // 표지 그림: 앱이 표지에서 책등 색을 뽑을 수 있게 같은 주소로 내려 준다(아무 주소나 받지 않고 ISBN으로만)
+  // 표지 그림: 앱이 표지에서 책등 색을 뽑을 수 있게 같은 주소로 내려 준다(ISBN으로만 받고, 표지 그림 주소도 정해진 곳만)
   if (p === '/cover') {
     const isbn = isbn13(url.searchParams.get('isbn'));
     if (!/^\d{10,13}X?$/.test(isbn)) return json({ error: 'isbn' }, 400);
-    const d = await findIsbn(env, isbn);
-    const src = d?.TITLE_URL && new URL(d.TITLE_URL, 'https://www.nl.go.kr');
-    if (!src || !/^https?:$/.test(src.protocol)) return new Response(null, { status: 404 });
-    const r = await fetch(src.href, { cf: { cacheTtl: 30 * DAY, cacheEverything: true } });
+    const k = await kakaoIsbn(env, isbn);
+    let raw = k?.thumbnail;
+    if (!raw) raw = (await findIsbn(env, isbn).catch(() => null))?.TITLE_URL;
+    let src;
+    try { src = raw && new URL(raw, 'https://www.nl.go.kr'); } catch {}
+    if (!src || src.protocol !== 'https:' && src.protocol !== 'http:' || !IMG_HOST.test(src.hostname)) return new Response(null, { status: 404 });
+    const r = await fetch(src.href, { cf: { cacheTtl: DAY, cacheEverything: true } });
     const type = r.headers.get('content-type') || '';
     if (!r.ok || !type.startsWith('image/')) return new Response(null, { status: 404 });
-    return new Response(r.body, { headers: { 'content-type': type, 'cache-control': `public, max-age=${30 * DAY}` } });
+    return new Response(r.body, { headers: { 'content-type': type, 'cache-control': `public, max-age=${DAY}` } });
   }
 
   return json({ error: 'not found' }, 404);
