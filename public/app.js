@@ -2,7 +2,7 @@
 /* 싹다새겨: 읽은 책과 떠오른 생각을 내 말로 새기고, 7일·30일 뒤 다시 꺼내 보는 앱.
    기록은 이 폰(IndexedDB)에만 저장한다. 서버에는 책 찾기와 알림 구독만 간다. */
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 
 /* ── 작은 도구 ── */
 const $ = (s, el = document) => el.querySelector(s);
@@ -107,6 +107,7 @@ function leave(fallback) { if (lvl() >= 2) history.go(-2); else { history.replac
 
 let shownHash = null;
 addEventListener('popstate', () => {
+  if (scan && !history.state?.scan) stopScan();
   // 같은 화면에서 시트만 닫힌 경우에는 화면을 다시 그리지 않는다
   if (location.hash === shownHash) syncSheet(); else route();
 });
@@ -204,14 +205,16 @@ function renderToday(r, { books, cards, byId }) {
 const STATUS = [['reading', '읽는 중'], ['done', '다 읽음'], ['want', '읽고 싶음']];
 const SORTS = [['done', '다 읽은 순'], ['title', '제목 순'], ['many', '생각 많은 순']];
 let shelfTab = 'reading', shelfQ = null;
-// 책마다 늘 같은 색·높이가 나오도록 id로 정한다(표지 색 뽑기는 표지 그림이 생기면 붙인다)
+// 책마다 늘 같은 높이가 나오도록 id로 정한다. 색은 넣을 때 고른 책등 색, 없으면 id로 정한 색
+const HEX = /^#[0-9A-F]{6}$/i;
 const hash = (s) => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 const spineSize = (t) => { const n = (t || '').replace(/\s/g, '').length; return n <= 14 ? 0.78 : n <= 26 ? 0.72 : 0.66; };
 function spine(b, n) {
   // 긴 제목은 키 큰 책등에 써서 줄 수를 줄인다
   const h = hash(b.id), long = (b.title || '').replace(/\s/g, '').length > 10, ht = long ? 142 + (h % 11) : 124 + (h % 29);
+  const tone = HEX.test(b.color) ? `" style="--b:${b.color};--f:#FFFFFF;--d:rgba(255,255,255,.3);` : ` t${h % 8}" style="`;
   return `<a class="bs${b.cover ? ' has-ci' : ''}" href="#/book/${b.id}" data-push data-n="${n || 0}" aria-label="${esc(b.title)}, ${esc(b.author || '지은이 모름')}, 담은 생각 ${n || 0}개">
-    <span class="sp t${h % 8}" style="--h:${ht}px;--fs:${spineSize(b.title)}rem">${b.cover ? `<img class="ci" src="${esc(b.cover)}" alt="" loading="lazy">` : ''}<i class="bd"></i>
+    <span class="sp${tone}--h:${ht}px;--fs:${spineSize(b.title)}rem">${b.cover ? `<img class="ci" src="${esc(b.cover)}" alt="" loading="lazy">` : ''}<i class="bd"></i>
     <b class="tt">${esc(b.title)}</b><span class="ft"><small class="au">${esc(b.author || '')}</small>${n ? `<em class="n">${n}</em>` : ''}</span></span></a>`;
 }
 const shelfBox = (list, n) => `<div class="cab"><div class="shelf">${list.map((b) => spine(b, n.get(b.id))).join('')}
@@ -293,7 +296,7 @@ function renderBook(r, { byId, cards }) {
   if (!b) { replace('#/shelf'); return null; }
   const list = cards.filter((c) => c.source?.bookId === b.id);
   return `<header class="bar"><button class="icon-btn" type="button" data-back="#/shelf" aria-label="뒤로">${icon('back')}</button><h1></h1></header>
-    <div class="bk-head">${cover(b, 'lg')}<div class="grow"><h1>${esc(b.title)}</h1><p class="muted">${esc(b.author || '지은이 모름')}</p></div></div>
+    <div class="bk-head">${cover(b, 'lg')}<div class="grow"><h1>${esc(b.title)}</h1><p class="muted">${esc(b.author || '지은이 모름')}${b.translator ? ` · 옮긴이 ${esc(b.translator)}` : ''}</p></div></div>
     ${seg('status', b.status, STATUS)}
     <div class="btns"><button class="btn" type="button" id="fromBook">${icon('quote')}이 책에서 담기</button></div>
     <div class="sec-h"><h2>담은 생각 ${list.length}</h2></div>
@@ -545,7 +548,7 @@ bind.settings = async (r, view) => {
 
 const VIEWS = { '': renderToday, shelf: renderShelf, book: renderBook, thoughts: renderThoughts, card: renderCard, write: renderWrite, review: renderReview, settings: renderSettings };
 
-/* ── 시트: 담기, 책 고르기, 책 직접 넣기, 확인 ── */
+/* ── 시트: 담기, 책 고르기, 책 넣기(찾기·번호·확인), 확인 ── */
 let sheetCtx = null, sheetOpen = null;
 const SHEETS = {
   add: () => `<h2 id="sheetT">무엇을 담을까요?</h2>
@@ -555,12 +558,30 @@ const SHEETS = {
   pickbook: ({ books }) => `<h2 id="sheetT">어느 책인가요?</h2>
     <div class="group pick-list">${[...books].sort((a, b) => (b.status === 'reading') - (a.status === 'reading')).map((b) => bookRow(b, 0, 'button')).join('')}</div>
     <button class="pick slim" type="button" id="toNew"><span class="ic">${icon('plus')}</span><span class="grow"><b>새 책 적기</b></span></button>`,
-  newbook: ({ status }) => `<h2 id="sheetT">책 넣기</h2>
-    <label class="field"><span>제목</span><input id="nbTitle" maxlength="120" autocomplete="off" enterkeyhint="next" autofocus></label>
-    <label class="field"><span>지은이</span><input id="nbAuthor" maxlength="80" autocomplete="off" enterkeyhint="done" placeholder="선택"></label>
-    ${seg('nbs', status || 'reading', STATUS)}
-    <p class="hint">바코드와 제목으로 찾기는 국립중앙도서관 연결이 끝나면 열려요.</p>
-    <div class="btns"><button class="btn ghost" type="button" data-close>닫기</button><button class="btn" type="button" id="nbSave">넣기</button></div>`,
+  newbook: ({ q = '' }) => `<div class="sheet-h"><h2 id="sheetT">책 넣기</h2><button class="icon-btn" type="button" data-close aria-label="닫기">${icon('x')}</button></div>
+    <button class="btn scan-btn" type="button" id="nbScan">${icon('barcode')}<span class="grow">바코드 찍기</span><small>가장 빨라요</small></button>
+    <p class="or"><span>또는 제목으로 찾기</span></p>
+    <label class="search">${icon('search')}<input id="nbQ" type="search" placeholder="제목이나 지은이" aria-label="제목이나 지은이로 찾기" value="${esc(q)}" enterkeyhint="search" autocomplete="off"></label>
+    <div id="nbRes" aria-live="polite"></div>
+    <button class="link-btn" type="button" id="nbSelf">찾는 책이 없나요? 직접 적기</button>`,
+  isbn: () => `<div class="sheet-h"><button class="icon-btn" type="button" data-to="newbook" aria-label="뒤로">${icon('back')}</button><h2 id="sheetT">ISBN 번호로 찾기</h2></div>
+    <label class="field"><span>바코드 아래 13자리 숫자</span><input id="ibN" inputmode="numeric" maxlength="17" autocomplete="off" enterkeyhint="search" placeholder="978로 시작해요" autofocus></label>
+    <div class="btns"><button class="btn" type="button" id="ibGo">찾기</button></div>`,
+  wait: () => `<h2 id="sheetT" class="wait">책 정보를 찾고 있어요</h2>`,
+  bookform: ({ f }) => `<div class="sheet-h"><button class="icon-btn" type="button" data-to="newbook" aria-label="뒤로">${icon('back')}</button><h2 id="sheetT">${f.lib ? '이 책이 맞나요?' : '직접 적어 주세요'}</h2></div>
+    ${f.lib ? `<div class="bf-head">${cover(f, 'lg')}<div class="grow"><p class="muted">국립중앙도서관에서 가져온 정보예요. 틀린 곳은 눌러서 고쳐 주세요.</p>
+      ${f.cover ? `<p class="spc" id="bfSpc" hidden><i></i>책등 색은 표지에서 골랐어요</p>` : ''}</div></div>`
+      : `<p class="note">${f.isbn ? '국립중앙도서관에 아직 없는 책이에요. 찍은 바코드 번호는 채워 뒀어요.' : '책 정보를 적어 주세요. 제목만 있어도 돼요.'}</p>`}
+    ${f.isbn && !f.lib ? `<label class="field"><span>ISBN</span><input value="${esc(f.isbn)}" readonly></label>` : ''}
+    <label class="field"><span>제목${f.lib ? '' : ' <em class="req">꼭 적기</em>'}</span><input id="bfT" maxlength="120" autocomplete="off" value="${esc(f.title)}"${f.lib ? '' : ' autofocus'}></label>
+    <label class="field"><span>지은이</span><input id="bfA" maxlength="80" autocomplete="off" value="${esc(f.author)}"></label>
+    <button class="chip-btn" type="button" id="bfMove" hidden></button>
+    <div class="two"><label class="field"><span>옮긴이</span><input id="bfR" maxlength="60" autocomplete="off" value="${esc(f.translator)}" placeholder="없으면 비워 두세요"></label>
+      <label class="field"><span>출판사</span><input id="bfP" maxlength="60" autocomplete="off" value="${esc(f.publisher)}"></label></div>
+    <label class="field page"><span>쪽수</span><input id="bfN" inputmode="numeric" maxlength="5" autocomplete="off" value="${f.pages || ''}"></label>
+    ${f.cover ? '' : `<p class="lbl">책등 색</p><div class="swatches" role="radiogroup" aria-label="책등 색">${SWATCH.map(([c, l]) => `<button type="button" role="radio" aria-checked="${c === f.color}" aria-label="${l}" style="--c:${c}" data-sw="${c}"></button>`).join('')}</div>`}
+    <p class="lbl">읽은 상태</p>${seg('nbs', f.status, STATUS)}
+    <div class="btns"><button class="btn" type="button" id="bfSave">책장에 넣기</button></div>`,
   confirm: ({ title, body, ok }) => `<h2 id="sheetT">${esc(title)}</h2><p class="muted sheet-p">${esc(body)}</p>
     <div class="btns"><button class="btn ghost" type="button" data-close>그만두기</button><button class="btn danger" type="button" id="okBtn">${esc(ok)}</button></div>`,
 };
@@ -571,17 +592,72 @@ const SHEET_BIND = {
     $('#toNew', el).onclick = () => paintSheet('newbook');
   },
   newbook: (el, ctx) => {
-    let status = ctx.status || 'reading';
+    $('#nbScan', el).onclick = startScan;
+    $('#nbSelf', el).onclick = () => openForm({});
+    const q = $('#nbQ', el), res = $('#nbRes', el);
+    let t, ac;
+    const find = async () => {
+      const v = (ctx.q = q.value.trim());
+      ac?.abort();
+      if (v.length < 2) { res.innerHTML = ''; return; }
+      if (isIsbn(v.replace(/-/g, ''))) { res.innerHTML = ''; return lookup(v.replace(/-/g, '')); }
+      ac = new AbortController();
+      res.innerHTML = '<p class="muted pad">찾는 중이에요</p>';
+      try {
+        const r = await fetch(`/api/search?q=${encodeURIComponent(v)}`, { signal: ac.signal });
+        const { books = [] } = await r.json();
+        res.innerHTML = books.length
+          ? `<p class="res-n">찾은 책 ${books.length}권</p><div class="res">${books.map((b) => `<button class="bk" type="button" data-isbn="${esc(b.isbn)}">${cover(b, 'md')}
+              <span class="grow"><b>${esc(b.title)}</b><small>${esc([b.author, b.translator && `옮긴이 ${b.translator}`].filter(Boolean).join(' · ') || '지은이 모름')}</small>
+              <small>${esc([b.publisher, b.year].filter(Boolean).join(' · '))}</small></span>${icon('next')}</button>`).join('')}</div>`
+          : '<p class="muted pad">찾는 책이 없어요. 다른 낱말로 찾아보거나 직접 적어 주세요.</p>';
+        $$('[data-isbn]', res).forEach((x) => x.onclick = () => lookup(x.dataset.isbn));
+      } catch (e) {
+        if (e.name !== 'AbortError') res.innerHTML = '<p class="muted pad">책을 찾지 못했어요. 인터넷 연결을 확인해 주세요.</p>';
+      }
+    };
+    q.oninput = () => { clearTimeout(t); t = setTimeout(find, 350); };
+    q.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(t); q.blur(); find(); } };
+    if (ctx.q) find();
+  },
+  isbn: (el) => {
+    const n = $('#ibN', el);
+    const go = () => {
+      const v = n.value.replace(/[\s-]/g, '');
+      if (!isIsbn(v)) { toast('13자리 ISBN을 확인해 주세요'); n.focus(); return; }
+      lookup(v);
+    };
+    $('#ibGo', el).onclick = go;
+    n.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+  },
+  bookform: (el, ctx) => {
+    const f = ctx.f, A = $('#bfA', el), R = $('#bfR', el), mv = $('#bfMove', el);
+    // 도서관 자료에 옮긴이가 지은이 칸에 섞여 오는 책이 있다: 쉼표 뒤 이름을 옮긴이로 옮기게 한다
+    const hint = () => {
+      const p = A.value.split(/\s*,\s*/).filter(Boolean);
+      const show = p.length > 1 && !R.value.trim();
+      mv.hidden = !show;
+      if (show) mv.innerHTML = `${icon('next')}${esc(p.at(-1))} 님을 옮긴이로 옮기기`;
+    };
+    A.oninput = R.oninput = hint; hint();
+    mv.onclick = () => { const p = A.value.split(/\s*,\s*/).filter(Boolean); R.value = p.pop(); A.value = p.join(', '); hint(); };
     $$('[data-nbs]', el).forEach((b) => b.onclick = () => {
-      status = b.dataset.nbs;
+      f.status = b.dataset.nbs;
       $$('[data-nbs]', el).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); });
     });
-    $('#nbTitle', el).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#nbAuthor', el).focus(); } };
-    $('#nbSave', el).onclick = async () => {
-      const title = $('#nbTitle', el).value.trim();
-      if (!title) { toast('제목을 적어 주세요'); $('#nbTitle', el).focus(); return; }
-      const now = Date.now();
-      const b = { id: DB.id(), isbn: '', title, author: $('#nbAuthor', el).value.trim(), publisher: '', cover: '', status, page: 0, pages: 0,
+    $$('[data-sw]', el).forEach((b) => b.onclick = () => { f.color = b.dataset.sw; $$('[data-sw]', el).forEach((x) => x.setAttribute('aria-checked', x === b)); });
+    const img = $('.cv img', el);
+    if (img) {
+      const take = () => { const c = spineColor(img); if (c) { f.color = c; const p = $('#bfSpc', el); p.hidden = false; $('i', p).style.background = c; } };
+      img.complete && img.naturalWidth ? take() : img.addEventListener('load', take, { once: true });
+      img.onerror = () => { img.remove(); };
+    }
+    $('#bfSave', el).onclick = async () => {
+      const title = $('#bfT', el).value.trim();
+      if (!title) { toast('제목을 적어 주세요'); $('#bfT', el).focus(); return; }
+      const now = Date.now(), status = f.status;
+      const b = { id: DB.id(), isbn: f.isbn || '', title, author: A.value.trim(), translator: R.value.trim(), publisher: $('#bfP', el).value.trim(),
+        cover: f.cover || '', color: HEX.test(f.color) ? f.color : '', status, page: 0, pages: parseInt($('#bfN', el).value, 10) || 0,
         startedAt: status === 'reading' ? now : null, doneAt: status === 'done' ? now : null, oneLine: '', createdAt: now };
       await DB.put('books', b);
       toast('책장에 넣었어요');
@@ -591,11 +667,115 @@ const SHEET_BIND = {
   },
   confirm: (el, ctx) => { $('#okBtn', el).onclick = () => ctx.run(); },
 };
+/* ── 책 넣기: 바코드·ISBN·제목 찾기. 책장에 저장하는 책 정보는 국립중앙도서관 값(/api/book)만 쓴다 ── */
+const SWATCH = [['#8A5A3B', '갈색'], ['#2F4A6B', '남색'], ['#4F6B4A', '초록'], ['#B4472E', '다홍'], ['#8E6B2A', '겨자'], ['#3A3632', '먹색']];
+function isIsbn(v) {
+  if (!/^97[89]\d{10}$/.test(v)) return false;
+  const sum = [...v].reduce((t, d, i) => t + d * (i % 2 ? 3 : 1), 0);
+  return sum % 10 === 0;
+}
+function openForm(f) {
+  sheetCtx.f = { isbn: '', title: '', author: '', translator: '', publisher: '', pages: 0, cover: '', lib: false, status: sheetCtx.status || 'reading',
+    color: SWATCH[hash(f.isbn || Date.now()) % SWATCH.length][0], ...f };
+  paintSheet('bookform');
+}
+async function lookup(isbn) {
+  const had = (await DB.all('books')).find((b) => b.isbn === isbn);
+  if (had) {
+    toast('이미 책장에 있는 책이에요');
+    if (sheetCtx.choose) return sheetCtx.choose(had);
+    closeSheet(); setTimeout(() => push(`#/book/${had.id}`), 260); return;
+  }
+  paintSheet('wait');
+  try {
+    const r = await fetch(`/api/book?isbn=${isbn}`);
+    if (!r.ok) throw new Error(r.status);
+    const { book } = await r.json();
+    if (sheetOpen !== 'wait') return; // 기다리는 사이 시트를 닫았다
+    openForm(book ? { ...book, pages: book.pages || 0, lib: true, isbn } : { isbn });
+  } catch {
+    if (sheetOpen !== 'wait') return;
+    toast('책 정보를 받지 못해 직접 적어 주세요');
+    openForm({ isbn });
+  }
+}
+// 표지에서 책등 색을 고른다: 많이 쓰인 색 묶음 중 채도가 있는 쪽을 골라, 흰 글씨가 잘 읽히게 어둡게 맞춘다
+function spineColor(img) {
+  try {
+    const W = 24, H = 34, cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    g.drawImage(img, 0, 0, W, H);
+    const d = g.getImageData(0, 0, W, H).data, box = new Map();
+    for (let i = 0; i < d.length; i += 4) {
+      const [r, gg, b] = [d[i], d[i + 1], d[i + 2]], mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+      if (mx > 240 && mn > 225) continue; // 흰 바탕은 뺀다
+      const k = (r >> 5) << 6 | (gg >> 5) << 3 | (b >> 5), w = 1 + (mx ? (mx - mn) / mx : 0) * 2;
+      const o = box.get(k) || { w: 0, r: 0, g: 0, b: 0 };
+      o.w += w; o.r += r * w; o.g += gg * w; o.b += b * w; box.set(k, o);
+    }
+    const top = [...box.values()].sort((a, b) => b.w - a.w)[0];
+    if (!top) return '';
+    let c = [top.r, top.g, top.b].map((v) => v / top.w);
+    const lum = (x) => x.map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((t, v, i) => t + v * [0.2126, 0.7152, 0.0722][i], 0);
+    for (let i = 0; i < 30 && 1.05 / (lum(c) + 0.05) < 4.6; i++) c = c.map((v) => v * 0.9);
+    return '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('').toUpperCase();
+  } catch { return ''; }
+}
+
+/* ── 바코드 찍기: 크롬의 BarcodeDetector로 EAN-13을 읽는다. 못 쓰는 폰은 번호로 적기 ── */
+let scan = null;
+async function startScan() {
+  const ok = 'BarcodeDetector' in window && navigator.mediaDevices?.getUserMedia
+    && (await BarcodeDetector.getSupportedFormats().catch(() => [])).includes('ean_13');
+  if (!ok) { toast('이 폰에서는 카메라로 읽을 수 없어 번호로 적어 주세요'); return paintSheet('isbn'); }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false }); }
+  catch { toast('카메라를 쓸 수 없어요. 번호로 적어 주세요'); return paintSheet('isbn'); }
+  const el = document.createElement('div');
+  el.className = 'scan';
+  el.innerHTML = `<video playsinline muted autoplay></video>
+    <div class="scan-top"><button class="icon-btn" type="button" data-sc="x" aria-label="닫기">${icon('x')}</button><b>바코드 찍기</b>
+      <button class="icon-btn" type="button" data-sc="torch" aria-label="플래시 켜기" aria-pressed="false" hidden>${icon('flash')}</button></div>
+    <div class="scan-frame" aria-hidden="true"><i></i></div>
+    <p class="scan-msg">책 뒤표지의 바코드를<br>네모 안에 맞춰 주세요</p>
+    <p class="scan-sub">978로 시작하는 바코드예요. 맞으면 저절로 넘어가요.</p>
+    <div class="scan-foot"><button class="btn" type="button" data-sc="type">ISBN 번호로 적기</button></div>`;
+  document.body.append(el);
+  const video = $('video', el), track = stream.getVideoTracks()[0];
+  video.srcObject = stream;
+  scan = { el, stream, alive: true };
+  history.pushState({ ...history.state, scan: 1 }, '', location.hash);
+  if (track.getCapabilities?.().torch) {
+    const t = $('[data-sc="torch"]', el); t.hidden = false;
+    t.onclick = () => { const on = t.getAttribute('aria-pressed') !== 'true'; track.applyConstraints({ advanced: [{ torch: on }] }).then(() => t.setAttribute('aria-pressed', on)).catch(() => {}); };
+  }
+  $('[data-sc="x"]', el).onclick = () => history.back();
+  $('[data-sc="type"]', el).onclick = () => { history.back(); paintSheet('isbn'); };
+  const det = new BarcodeDetector({ formats: ['ean_13'] });
+  const tick = async () => {
+    if (!scan?.alive) return;
+    if (video.readyState >= 2) {
+      const hit = (await det.detect(video).catch(() => [])).map((x) => x.rawValue).find(isIsbn);
+      if (hit && scan?.alive) { navigator.vibrate?.(40); history.back(); return lookup(hit); }
+    }
+    setTimeout(tick, 180);
+  };
+  tick();
+}
+function stopScan() {
+  if (!scan) return;
+  scan.alive = false;
+  scan.stream.getTracks().forEach((t) => t.stop());
+  scan.el.remove();
+  scan = null;
+}
 function paintSheet(kind) {
   sheetOpen = kind;
   const body = $('#sheetBody');
   body.innerHTML = SHEETS[kind](sheetCtx);
   SHEET_BIND[kind]?.(body, sheetCtx);
+  $$('[data-to]', body).forEach((b) => b.onclick = () => paintSheet(b.dataset.to));
   ($('[autofocus]', body) || $('.pick, .bk, .btn', body))?.focus({ preventScroll: true });
 }
 function openSheet(kind, ctx = {}) {
