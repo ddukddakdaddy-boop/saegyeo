@@ -1,6 +1,7 @@
 /* 싹다새겨 서버: 책 찾기만 대신 해 준다. 기록은 받지 않는다.
-   - 카카오(다음) 책 검색(KAKAO_KEY): 제목 찾기·표지. 받은 정보는 하루만 캐시(카카오 정책: 최신화 없는 영구 저장 금지)
-   - 국립중앙도서관 ISBN 서지(NL_KEY): 바코드 찾기·쪽수, 카카오가 없거나 실패할 때 대신
+   - 카카오(다음) 책 검색(KAKAO_KEY): 제목 찾기 목록 보여 주기와 표지 보여 주기에만 쓴다. 하루만 캐시
+     (카카오 정책: 최신화 없는 영구 저장 금지). 앱은 카카오 값을 저장하지 않는다.
+   - 국립중앙도서관 ISBN 서지(NL_KEY): 앱이 저장하는 책 정보(/book). 카카오가 없거나 실패할 때 제목 찾기도 대신
    키는 Worker 비밀값으로만 두고 앱에는 내보내지 않는다. */
 const NL = 'https://www.nl.go.kr/seoji/SearchApi.do';
 const KAKAO = 'https://dapi.kakao.com/v3/search/book';
@@ -124,11 +125,9 @@ async function handle(req, env) {
     const isbn = isbn13(url.searchParams.get('isbn'));
     if (!/^(97[89])?\d{9}[\dX]$/.test(isbn)) return json({ error: 'isbn' }, 400);
     const [d, k] = await Promise.all([findIsbn(env, isbn).catch(() => null), kakaoIsbn(env, isbn)]);
-    if (!d && !k) return json({ book: null }, 200, DAY);
-    const a = d ? toBook(d) : null, b = k ? fromKakao(k) : null;
-    // 국립중앙도서관 정보를 바탕으로, 빈 칸과 표지는 카카오로 채운다
-    const book = a ? { ...a, author: a.author || b?.author || '', translator: a.translator || b?.translator || '', cover: b?.cover || a.cover } : b;
-    return json({ book }, 200, DAY);
+    // 앱이 저장하는 책 정보는 국립중앙도서관 값만 쓴다. 카카오는 표지가 있는지만 본다(표지는 볼 때마다 불러옴)
+    const cover = k?.thumbnail || d?.TITLE_URL ? `/api/cover?isbn=${isbn}` : '';
+    return json({ book: d ? { ...toBook(d), cover } : null, cover }, 200, DAY);
   }
 
   if (p === '/search') {
