@@ -41,7 +41,7 @@ function toBook(d) {
     isbn,
     title: clean(d.TITLE),
     ...people(d.AUTHOR),
-    publisher: clean(d.PUBLISHER).split(/\s*:\s*/)[0],
+    publisher: clean(d.PUBLISHER).split(/\s*:\s*/)[0].replace(/^\((주|株|유)\)\s*|\s*\((주|株|유)\)$/g, ''),
     pages: parseInt(d.PAGE, 10) > 1 ? parseInt(d.PAGE, 10) : null,
     form: clean(d.FORM),
     cover: d.TITLE_URL ? `/api/cover?isbn=${isbn}` : '',
@@ -136,7 +136,8 @@ async function handle(req, env) {
     const ks = await kakao(env, { query: q, target: 'title', size: '20' });
     if (ks) {
       const seen = new Set();
-      const books = ks.map(fromKakao).filter((b) => b.title && b.isbn && !seen.has(b.isbn) && seen.add(b.isbn));
+      // 책이 아닌 것(DVD·CD 등, 97로 시작하지 않는 번호)은 뺀다
+      const books = ks.map(fromKakao).filter((b) => b.title && /^97[89]\d{10}$/.test(b.isbn) && !/DVD|CD|오디오북/.test(b.title) && !seen.has(b.isbn) && seen.add(b.isbn));
       return json({ total: books.length, books }, 200, DAY);
     }
     const { total, docs } = await nl(env, { title: q, page_size: '100' });
