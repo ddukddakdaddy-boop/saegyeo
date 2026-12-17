@@ -1,5 +1,5 @@
 // 싹다새겨 서비스 워커: 화면은 네트워크 우선(배포가 바로 보이게), 끊기면 캐시. /api는 캐시하지 않는다.
-const CACHE = 'saegyeo-v6';
+const CACHE = 'saegyeo-v7';
 const CORE = ['/', '/app.js', '/db.js', '/app.css', '/fonts/pretendard.css', '/manifest.webmanifest', '/icon-192.png'];
 
 self.addEventListener('install', (e) => {

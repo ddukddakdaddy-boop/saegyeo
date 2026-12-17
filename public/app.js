@@ -2,7 +2,7 @@
 /* 싹다새겨: 읽은 책과 떠오른 생각을 내 말로 새기고, 7일·30일 뒤 다시 꺼내 보는 앱.
    기록은 이 폰(IndexedDB)에만 저장한다. 서버에는 책 찾기와 알림 구독만 간다. */
 
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 
 /* ── 작은 도구 ── */
 const $ = (s, el = document) => el.querySelector(s);
@@ -80,7 +80,7 @@ function cardItem(c, byId) {
   </a>`;
 }
 // 표지가 없는 책은 제목 첫 글자로 표지를 대신한다
-const cover = (b, cls = '') => `<span class="cv ${cls}" aria-hidden="true">${b.cover ? `<img src="${esc(b.cover)}" alt="" loading="lazy">` : esc([...(b.title || '책').trim()][0] || '책')}</span>`;
+const cover = (b, cls = '') => `<span class="cv ${cls}" aria-hidden="true"${!b.cover && HEX.test(b.color) ? ` style="background:${b.color};color:#FFFFFF"` : ''}>${b.cover ? `<img src="${esc(b.cover)}" alt="" loading="lazy">` : esc([...(b.title || '책').trim()][0] || '책')}</span>`;
 const bookRow = (b, n, tag = 'a') => `<${tag} class="bk" ${tag === 'a' ? `href="#/book/${b.id}" data-push` : `type="button" data-pick="${b.id}"`}>${cover(b)}
   <span class="grow"><b>${esc(b.title)}</b><small>${esc(b.author || '지은이 모름')}</small></span>${n ? `<span class="cnt">${n}</span>` : ''}${tag === 'a' ? icon('next') : ''}</${tag}>`;
 const countBy = (cards) => cards.reduce((m, c) => (c.source?.bookId ? m.set(c.source.bookId, (m.get(c.source.bookId) || 0) + 1) : m), new Map());
