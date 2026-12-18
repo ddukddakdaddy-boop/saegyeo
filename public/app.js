@@ -2,7 +2,7 @@
 /* 싹다새겨: 읽은 책과 떠오른 생각을 내 말로 새기고, 7일·30일 뒤 다시 꺼내 보는 앱.
    기록은 이 폰(IndexedDB)에만 저장한다. 서버에는 책 찾기와 알림 구독만 간다. */
 
-const VERSION = '0.4.1';
+const VERSION = '0.4.2';
 
 /* ── 작은 도구 ── */
 const $ = (s, el = document) => el.querySelector(s);
