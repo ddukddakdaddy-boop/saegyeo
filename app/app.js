@@ -7,7 +7,7 @@ import { Sheet, wrap, width } from './paper.js';
 import { World } from './shelf.js';
 import { QS, ORDER } from './questions.js';
 
-const VERSION = '0.6.1';
+const VERSION = '0.6.2';
 
 /* ── 작은 도구 ── */
 const $ = (s, el = document) => el.querySelector(s);
@@ -108,14 +108,27 @@ const dots = (c) => { const n = level(c); return `<em class="dp" aria-label="깊
 const qDay = (t = Date.now()) => dk(new Date(t - 4 * 36e5));
 const qText = (p) => QS[ORDER[p % ORDER.length]];
 // 줄 바꿈: 한 글자 낱말은 뒷말에, 때·적·중·것·수 같은 말은 앞말에 붙여 한 줄에 둔다. 붙인 덩이가 줄보다 길면 다시 뗀다
-const BACK = new Set([...'때적중게것건수뒤날']), bare = (x) => x.replace(/[?.,!]/g, '');
+const BACK = new Set([...'때적중게것건수뒤날둔']), bare = (x) => x.replace(/[?.,!]/g, '');
 function glue(t, fs, W0) {
   const w = t.split(' '), U = [[w[0]]];
   for (let i = 1; i < w.length; i++) { const b = w[i], a = w[i - 1]; if ((BACK.has(b[0]) && bare(b).length <= 2) || (bare(a).length === 1 && !BACK.has(a[0]))) U.at(-1).push(b); else U.push([b]); }
   return U.map((u) => (width(u.join(' '), fs) > W0 ? u.join(' ') : u.join('\u00a0'))).join(' ');
 }
+// 12월 25일 문구를 고친 질문: 옛 문구로 답한 것도 답한 질문으로 친다
+const RENAMED = {
+  '오늘 마음에 걸린 장면은?': '오늘 마음에 남은 장면은?',
+  '오늘 내가 한 말 중에 다시 하고 싶은 말은?': '오늘 내가 한 말 중에 잘했다 싶은 말은?',
+  '요즘 누군가에게 배우고 싶어진 점이 있나요?': '요즘 본받고 싶은 사람이 있나요?',
+  '내가 먼저 건네고 싶은 말이 있나요?': '누군가에게 먼저 건네고 싶은 말이 있나요?',
+  '누군가 나를 한 줄로 말한다면 뭐라고 할까요?': '누군가 나를 한 줄로 소개한다면 뭐라고 할까요?',
+  '요즘 일에서 가장 신경 쓰이는 건?': '요즘 일에서 가장 마음 쓰는 건?',
+  '요즘 미루고 있는 일이 있나요?': '미뤄 둔 일 중에 먼저 해 보고 싶은 건?',
+  '걱정하는 일 중에 내가 할 수 있는 건?': '요즘 걱정되는 일에서 내가 해 볼 수 있는 건?',
+  '요즘 나에게 너그러웠나요?': '요즘 나에게 해 주고 싶은 말은?',
+  '요즘 새로 생긴 작은 바람은?': '요즘 새로 생긴 작은 소망은?'
+};
 function qPick(p) {
-  const asked = new Set(D.cards.filter((c) => c.q && Date.now() - c.createdAt < 365 * 864e5).map((c) => c.q));
+  const asked = new Set(D.cards.filter((c) => c.q && Date.now() - c.createdAt < 365 * 864e5).map((c) => RENAMED[c.q] || c.q));
   for (let i = 0; i < ORDER.length; i++) if (!asked.has(qText(p + i))) return p + i;
   return p;
 }
@@ -327,7 +340,10 @@ const maxType = () => Math.min(70, w * 0.17);
 function qPoster(c, ix, fresh) {
   const dark = document.documentElement.dataset.theme === 'dark', paper = dark ? '#3a302a' : '#e8dfd1', dent = dark ? '#75645a' : '#d3c5b0', p = padAt(ix), y0 = top + 124;
   const W0 = w - ix - 50, H = p.y - p.r - 40 - y0; let t;
-  for (let fs = Math.round(maxType()); ; fs--) { t = setType([{ text: glue(c.text, fs, W0) }], W0, H, fs); if (t.fs >= fs || fs <= 19) break; }
+  const fit = (top) => { for (let fs = top; ; fs--) { const r = setType([{ text: glue(c.text, fs, W0) }], W0, H, fs); if (r.fs >= fs || fs <= 19) return r; } };
+  // 짧은 낱말 하나가 한 줄을 차지하면 조금(0.82배까지) 줄여 뜻대로 끊기게
+  const lone = (r) => r.rows[0].L.length > 1 && r.rows[0].L.some((l) => !/\s/.test(l) && bare(l).length <= 2), max = Math.round(maxType());
+  t = fit(max); if (lone(t)) for (let f = t.fs - 1; f >= Math.ceil(max * 0.82); f--) { const n = fit(f); if (!lone(n)) { t = n; break; } }
   return { y0, t, p, spec: { paper, ink: GROUND_INK, k: fresh ? 0 : 1, to: 0.7, blocks: t.rows.map((r) => ({ L: r.L, fs: t.fs, lh: t.lh, x: 25, y: y0 + r.y, ink: dent, base: fresh ? 0 : 0.7, live: true })) } };
 }
 function poster(c, ix, first) {
