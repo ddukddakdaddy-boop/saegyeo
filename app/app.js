@@ -7,7 +7,7 @@ import { Sheet, wrap, width } from './paper.js';
 import { World } from './shelf.js';
 import { QS, ORDER } from './questions.js';
 
-const VERSION = '0.6.0';
+const VERSION = '0.6.1';
 
 /* ── 작은 도구 ── */
 const $ = (s, el = document) => el.querySelector(s);
@@ -18,6 +18,9 @@ const store = {
   set(k, v) { localStorage.setItem('sg.' + k, JSON.stringify(v)); },
   del(k) { localStorage.removeItem('sg.' + k); },
 };
+// '첫 생각' 화면은 처음 연 한 번만. 전에 앱을 시작한 폰은 이미 본 것으로 친다
+const BOOT = Date.now();
+if (store.get('intro') && store.get('first') == null) store.set('first', store.get('intro'));
 const pad2 = (n) => String(n).padStart(2, '0');
 const dk = (d = new Date()) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 const addDays = (t, n) => { const d = new Date(t); d.setDate(d.getDate() + n); return dk(d); };
@@ -104,16 +107,22 @@ const dots = (c) => { const n = level(c); return `<em class="dp" aria-label="깊
    넘기거나 바꾼 질문은 한 바퀴 뒤에 다시 오고, 답한 질문은 1년 동안 다시 묻지 않는다. */
 const qDay = (t = Date.now()) => dk(new Date(t - 4 * 36e5));
 const qText = (p) => QS[ORDER[p % ORDER.length]];
+// 줄 바꿈: 한 글자 낱말은 뒷말에, 때·적·중·것·수 같은 말은 앞말에 붙여 한 줄에 둔다. 붙인 덩이가 줄보다 길면 다시 뗀다
+const BACK = new Set([...'때적중게것건수뒤날']), bare = (x) => x.replace(/[?.,!]/g, '');
+function glue(t, fs, W0) {
+  const w = t.split(' '), U = [[w[0]]];
+  for (let i = 1; i < w.length; i++) { const b = w[i], a = w[i - 1]; if ((BACK.has(b[0]) && bare(b).length <= 2) || (bare(a).length === 1 && !BACK.has(a[0]))) U.at(-1).push(b); else U.push([b]); }
+  return U.map((u) => (width(u.join(' '), fs) > W0 ? u.join(' ') : u.join('\u00a0'))).join(' ');
+}
 function qPick(p) {
   const asked = new Set(D.cards.filter((c) => c.q && Date.now() - c.createdAt < 365 * 864e5).map((c) => c.q));
   for (let i = 0; i < ORDER.length; i++) if (!asked.has(qText(p + i))) return p + i;
   return p;
 }
 function qCard() {
-  if (D.cards.some(due)) return null;
+  if (D.cards.some(due) || (!D.cards.length && !((store.get('first') || Infinity) < BOOT))) return null; // 처음 연 날 빈 폰엔 '첫 생각'부터
   const day = qDay(); let s = store.get('q');
   if (s?.day !== day) {
-    if (!D.cards.some((c) => qDay(c.createdAt) < day)) return null; // 처음 새긴 날은 '첫 생각'만
     s = { day, p: qPick(s ? s.p + 1 : 0), swap: 0, st: 'open' }; store.set('q', s);
   }
   return s.st === 'open' ? { id: 'q', isQ: true, text: qText(s.p), createdAt: Date.now() } : null;
@@ -317,7 +326,8 @@ const maxType = () => Math.min(70, w * 0.17);
 // 질문 종이: 잉크 없이 종이에 눌린 자국으로만
 function qPoster(c, ix, fresh) {
   const dark = document.documentElement.dataset.theme === 'dark', paper = dark ? '#3a302a' : '#e8dfd1', dent = dark ? '#75645a' : '#d3c5b0', p = padAt(ix), y0 = top + 124;
-  const t = setType([{ text: c.text }], w - ix - 50, p.y - p.r - 40 - y0, maxType());
+  const W0 = w - ix - 50, H = p.y - p.r - 40 - y0; let t;
+  for (let fs = Math.round(maxType()); ; fs--) { t = setType([{ text: glue(c.text, fs, W0) }], W0, H, fs); if (t.fs >= fs || fs <= 19) break; }
   return { y0, t, p, spec: { paper, ink: GROUND_INK, k: fresh ? 0 : 1, to: 0.7, blocks: t.rows.map((r) => ({ L: r.L, fs: t.fs, lh: t.lh, x: 25, y: y0 + r.y, ink: dent, base: fresh ? 0 : 0.7, live: true })) } };
 }
 function poster(c, ix, first) {
@@ -399,6 +409,7 @@ function qBind(s) {
   });
   $('#qx', view).onclick = () => {
     if (busy()) return; store.set('q', { ...store.get('q'), st: 'skip' }); deck.shift();
+    if (!deck.length) return route(); // 생각이 없는 폰은 '첫 생각' 화면으로
     inTurn(async () => { view.classList.remove('on'); buzz(8); await flip(s.turn(0), 1); redraw(); toast('넘겼어요. 다음에 다른 질문을 드릴게요'); });
   };
 }
@@ -418,8 +429,11 @@ function sceneToday() {
   return s;
 }
 // 아직 새긴 생각이 없을 때: 첫 새기기를 손으로 겪어 보게
+// 읽고, / 떠올리고, / 내 말로 새겨요: 뜻 단위로 세 줄, 셋째 줄이 한 줄에 들어가는 크기로
+const MOTTO = '읽고,\n떠올리고,\n내 말로 새겨요', mottoType = (W0, max) => { let fs = Math.round(max); while (fs > 24 && width('내 말로 새겨요', fs) > W0) fs--; return fs; };
 function sceneFirst() {
-  const p = padAt(IX), [paper, ink] = CLOTH.brick, t = setType([{ text: '읽고, 떠올리고, 내 말로 새겨요' }], w - IX - 50, p.y - p.r - 30 - top - 124, maxType());
+  store.get('first') ?? store.set('first', Date.now());
+  const p = padAt(IX), [paper, ink] = CLOTH.brick, t = setType([{ text: MOTTO }], w - IX - 50, p.y - p.r - 30 - top - 124, mottoType(w - IX - 50, maxType()));
   return { onp: true, words: '읽고, 떠올리고, 내 말로 새겨요', spec: { paper, ink, pad: p, k: 0, to: 0.66, draft: 0.5, blocks: [{ L: t.rows[0].L, fs: t.fs, lh: t.lh, x: 25, y: top + 124, ink, base: 0, live: true }] },
     html: () => `${GEAR}<div class="hd"><b>첫 생각</b><span>책 문장이 없어도 괜찮아요</span></div><p class="big">읽고, 떠올리고, 내 말로 새겨요</p><button class="pad" type="button" style="${padBox(p)}" aria-label="꾹 눌러 새겨 보기"></button><p class="hint" style="${under(p)}">꾹 눌러 보세요</p>`,
     bind: () => holder($('.pad', view), { hint: $('.hint', view), done: async () => { await wait(300); push('#/write?kind=free'); } }) };
@@ -724,7 +738,7 @@ async function save(past) {
 
 /* ── 처음 안내: 권한을 묻기 전에, 기록이 어디에 남는지 먼저 알린다 ── */
 function sceneIntro() {
-  const [paper, ink] = CLOTH.brick, t = setType([{ text: '읽고, 떠올리고, 내 말로 새겨요' }], w - 54, h * 0.36, Math.min(58, w * 0.14));
+  const [paper, ink] = CLOTH.brick, t = setType([{ text: MOTTO }], w - 54, h * 0.36, mottoType(w - 54, Math.min(58, w * 0.14)));
   const y = top + 34 + t.rows[0].L.length * t.lh + 26;
   return { onp: true, words: '읽고, 떠올리고, 내 말로 새겨요', spec: { paper, ink, blocks: [{ L: t.rows[0].L, fs: t.fs, lh: t.lh, x: 25, y: top + 34, ink, base: 0.8 }] },
     html: () => `<h1 class="big">읽고, 떠올리고, 내 말로 새겨요</h1><div class="intro" style="top:${y}px"><ul>
