@@ -6,7 +6,7 @@ import { dress, thumb, CLOTH } from './books.js';
 import { Sheet, wrap, width } from './paper.js';
 import { World } from './shelf.js';
 
-const VERSION = '0.5.2';
+const VERSION = '0.5.3';
 
 /* ── 작은 도구 ── */
 const $ = (s, el = document) => el.querySelector(s);
@@ -957,14 +957,24 @@ function spineColor(img) {
   } catch { return ''; }
 }
 
-/* ── 바코드 찍기: 크롬의 BarcodeDetector로 EAN-13을 읽는다. 못 쓰는 폰은 번호로 적기 ── */
-let scan = null;
+/* ── 바코드 찍기: 폰에 든 인식기(BarcodeDetector)를 먼저 쓰고, 없거나 2초 넘게 못 읽으면 앱에 든 ZXing으로도 읽는다.
+   막히면 화면 아래 한 줄에 카메라·초점·인식기 상태를 보여 줘서, 폰에서 바로 원인이 드러나게 한다 ── */
+const ZX = '/lib/zxing-3.1.9/';
+let scan = null, zx = null;
+// ZXing(약 1MB)은 처음 필요할 때 한 번만 받고, 그 뒤로는 서비스 워커 캐시에서 연다
+const loadZx = () => zx ||= new Promise((ok, no) => {
+  const s = Object.assign(document.createElement('script'), { src: ZX + 'reader.js' });
+  s.onload = () => { ZXingWASM.prepareZXingModule({ overrides: { locateFile: (f) => ZX + f } }); ok(ZXingWASM); };
+  s.onerror = no; document.head.append(s);
+}).catch(() => { setTimeout(() => { zx = null; }, 5000); return null; }); // 못 받으면 5초 뒤에 다시
+const backCams = async () => (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput' && !/front|전면/i.test(d.label));
+const camOpen = (id) => navigator.mediaDevices.getUserMedia({ audio: false,
+  video: { width: { ideal: 1920 }, height: { ideal: 1080 }, ...(id ? { deviceId: { exact: id } } : { facingMode: 'environment' }) } });
+
 async function startScan() {
-  const ok = 'BarcodeDetector' in window && navigator.mediaDevices?.getUserMedia
-    && (await BarcodeDetector.getSupportedFormats().catch(() => [])).includes('ean_13');
-  if (!ok) { toast('이 폰에서는 카메라로 읽을 수 없어 번호로 적어 주세요'); return paintSheet('isbn'); }
+  if (!navigator.mediaDevices?.getUserMedia) { toast('이 폰에서는 카메라를 쓸 수 없어 번호로 적어 주세요'); return paintSheet('isbn'); }
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false }); }
+  try { stream = await camOpen(store.get('lens')).catch(() => camOpen()); }
   catch { toast('카메라를 쓸 수 없어요. 번호로 적어 주세요'); return paintSheet('isbn'); }
   const el = document.createElement('div');
   el.className = 'scan';
@@ -974,26 +984,72 @@ async function startScan() {
     <div class="scan-frame" aria-hidden="true"><i></i></div>
     <p class="scan-msg">책 뒤표지의 바코드를<br>네모 안에 맞춰 주세요</p>
     <p class="scan-sub">978로 시작하는 바코드예요. 맞으면 저절로 넘어가요.</p>
-    <div class="scan-foot"><button class="btn" type="button" data-sc="type">ISBN 번호로 적기</button></div>`;
+    <p class="scan-st" aria-live="polite"></p>
+    <div class="scan-foot"><button class="link-btn" type="button" data-sc="lens" hidden>다른 렌즈로 찍기</button><button class="btn" type="button" data-sc="type">ISBN 번호로 적기</button></div>`;
   document.body.append(el);
-  const video = $('video', el), track = stream.getVideoTracks()[0];
-  video.srcObject = stream;
+  const video = $('video', el), msg = $('.scan-msg', el), st = $('.scan-st', el), torch = $('[data-sc="torch"]', el), lensBtn = $('[data-sc="lens"]', el);
   scan = { el, stream, alive: true };
   history.pushState({ ...history.state, scan: 1 }, '', location.hash);
-  if (track.getCapabilities?.().torch) {
-    const t = $('[data-sc="torch"]', el); t.hidden = false;
-    t.onclick = () => { const on = t.getAttribute('aria-pressed') !== 'true'; track.applyConstraints({ advanced: [{ torch: on }] }).then(() => t.setAttribute('aria-pressed', on)).catch(() => {}); };
-  }
   $('[data-sc="x"]', el).onclick = () => history.back();
   $('[data-sc="type"]', el).onclick = () => { history.back(); paintSheet('isbn'); };
-  const det = new BarcodeDetector({ formats: ['ean_13'] });
+
+  let track, focus = '';
+  const use = async (s) => {
+    scan.stream = s; video.srcObject = s; track = s.getVideoTracks()[0];
+    const cap = track.getCapabilities?.() || {};
+    // 가까운 책 바코드에 초점이 계속 맞도록(크롬 안드로이드는 focusMode를 받는다)
+    focus = cap.focusMode?.includes('continuous') ? await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).then(() => '초점 자동', () => '초점 고정') : '초점 설정 없음';
+    torch.hidden = !cap.torch; torch.setAttribute('aria-pressed', 'false');
+  };
+  await use(stream);
+  torch.onclick = () => { const on = torch.getAttribute('aria-pressed') !== 'true'; track.applyConstraints({ advanced: [{ torch: on }] }).then(() => torch.setAttribute('aria-pressed', on)).catch(() => {}); };
+  const cams = await backCams().catch(() => []);
+  if (cams.length > 1) {
+    lensBtn.hidden = false;
+    lensBtn.onclick = async () => {
+      const now = track.getSettings().deviceId, next = cams[(cams.findIndex((c) => c.deviceId === now) + 1) % cams.length];
+      scan.stream.getTracks().forEach((t) => t.stop());
+      try { await use(await camOpen(next.deviceId)); store.set('lens', next.deviceId); t0 = Date.now(); } catch { toast('그 렌즈는 열 수 없어요'); await use(await camOpen()); }
+    };
+  }
+
+  let native = null, why = '';
+  if ('BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats().catch(() => [])).includes('ean_13')) native = new BarcodeDetector({ formats: ['ean_13'] });
+  else why = '폰 인식기 없음';
+  const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+  // 바코드는 화면 가운데 띠에 오므로, 영상 가운데 넓은 띠만 잘라 ZXing에 넘긴다
+  const grab = () => {
+    const w = video.videoWidth, h = video.videoHeight, ch = Math.round(h * 0.5);
+    cv.width = w; cv.height = ch; cx.drawImage(video, 0, (h - ch) / 2, w, ch, 0, 0, w, ch);
+    return cx.getImageData(0, 0, w, ch);
+  };
+  let t0 = Date.now(), tries = 0, fails = 0, other = '', zxOn = false;
+  const show = () => {
+    const sec = (Date.now() - t0) / 1000;
+    if (sec > 6) msg.innerHTML = '조금 떨어져서 찍어 보세요<br>흐리면 초점이 안 맞은 거예요';
+    if (sec > 3) st.textContent = [`${video.videoWidth}×${video.videoHeight}`, focus, track.label.replace(/,.*$/, ''), native ? '폰 인식기' : '', zxOn ? '앱 인식기' : '', why, `${tries}번 읽어 봄`].filter(Boolean).join(' · ') + (other ? `\n읽은 번호 ${other}는 책 바코드가 아니에요` : '');
+  };
   const tick = async () => {
     if (!scan?.alive) return;
-    if (video.readyState >= 2) {
-      const hit = (await det.detect(video).catch(() => [])).map((x) => x.rawValue).find(isIsbn);
+    if (video.readyState >= 2 && video.videoWidth) {
+      tries++;
+      let codes = [];
+      if (native) {
+        try { codes = (await native.detect(video)).map((x) => x.rawValue); fails = 0; }
+        catch (e) { if (++fails >= 3) { native = null; why = `폰 인식기 오류(${e.name})`; } }
+      }
+      if (!codes.length && (!native || Date.now() - t0 > 2000)) {
+        const Z = await loadZx();
+        if (Z) zxOn = true;
+        if (Z && scan?.alive) codes = (await Z.readBarcodes(grab(), { formats: ['EAN13'], tryHarder: true, maxNumberOfSymbols: 1 }).catch(() => [])).map((x) => x.text);
+        else if (!Z) why = '앱 인식기를 받지 못함';
+      }
+      const hit = codes.find(isIsbn);
       if (hit && scan?.alive) { navigator.vibrate?.(40); history.back(); return lookup(hit); }
+      if (codes[0]) other = codes[0];
+      show();
     }
-    setTimeout(tick, 180);
+    setTimeout(tick, 150);
   };
   tick();
 }
