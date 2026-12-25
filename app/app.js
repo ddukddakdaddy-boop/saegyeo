@@ -728,7 +728,7 @@ async function backupAsk(file) {
   openSheet('confirm', {
     title: '이 백업을 불러올까요?', ok: '불러오기', safe: true,
     body: `${b.at ? `${md(b.at)}에 받은 파일이에요. ` : ''}책 ${b.books.length}권, 생각 ${b.cards.length}개가 들어 있어요. 폰에 있던 기록은 그대로 두고, 없는 것만 더해요.`,
-    run: async () => { const [nb, nc] = await backupMerge(b); DB.persist(); toast(nb || nc ? `${[nb && `책 ${nb}권`, nc && `생각 ${nc}개`].filter(Boolean).join(', ')}를 더했어요` : '이미 다 들어 있는 기록이에요'); closeSheet(); route(); },
+    run: async () => { const [nb, nc] = await backupMerge(b); DB.persist(); toast(nb || nc ? `${[nb && `책 ${nb}권`, nc && `생각 ${nc}개`].filter(Boolean).join(', ')}${nc ? '를' : '을'} 더했어요` : '이미 다 들어 있는 기록이에요'); closeSheet(); route(); },
   });
 }
 async function backupMerge(b) {
