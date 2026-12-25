@@ -40,6 +40,7 @@ export const DB = (() => {
     get: (s, id) => tx(s, 'readonly', (o) => wrap(o.get(id))),
     count: (s) => tx(s, 'readonly', (o) => wrap(o.count())),
     put: (s, v) => tx(s, 'readwrite', (o) => wrap(o.put(v))),
+    putAll: (s, list) => tx(s, 'readwrite', (o) => { list.forEach((v) => o.put(v)); }),
     del: (s, id) => tx(s, 'readwrite', (o) => wrap(o.delete(id))),
     id: () => crypto.randomUUID(),
     // 브라우저가 저장 공간이 모자랄 때 기록을 지우지 않도록 영구 저장을 요청한다

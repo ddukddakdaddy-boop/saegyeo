@@ -6,7 +6,7 @@ import { dress, thumb, CLOTH } from './books.js';
 import { Sheet, wrap, width } from './paper.js';
 import { World } from './shelf.js';
 
-const VERSION = '0.5.1';
+const VERSION = '0.5.2';
 
 /* ── 작은 도구 ── */
 const $ = (s, el = document) => el.querySelector(s);
@@ -690,14 +690,60 @@ function sceneSettings() {
       <h2>화면</h2><div class="row"><span>화면 모드</span>${seg('theme', store.get('theme', 'system'), [['system', '기기'], ['light', '밝게'], ['dark', '어둡게']])}</div>
       <div class="row"><span>글자 크기</span>${seg('size', store.get('size', 'm'), [['m', '보통'], ['l', '크게']])}</div>
       <h2>기록</h2><div class="row"><span>저장 위치<small id="persist">이 폰 안에만 저장돼요</small></span></div>
-      <div class="row"><span>백업 파일 받기·불러오기 <em>다음 단계</em><small>폰을 바꿀 때 기록을 옮겨요</small></span></div>
-      <h2>알림</h2><div class="row"><span>근무표 맞춤 알림 <em>다음 단계</em><small>근무 패턴에 맞춰 다시 꺼낼 생각을 알려 드려요</small></span></div>
+      <button class="row" type="button" id="bkSave"><span>백업 파일 받기<small>${store.get('backupAt') ? `${md(store.get('backupAt'))}에 마지막으로 받았어요` : '새 폰으로 옮길 땐 이 파일을 카톡이나 드라이브로 보내 두세요'}</small></span>${icon('down')}</button>
+      <button class="row" type="button" id="bkLoad"><span>백업 파일 불러오기<small>폰에 있던 기록은 그대로 두고, 없는 것만 더해요</small></span>${icon('next')}</button><input type="file" id="bkFile" hidden>
       <h2>정보</h2><a class="row" href="/privacy.html"><span>개인정보 처리방침</span>${icon('next')}</a><p class="nt">싹다새겨 ${VERSION} · 뚝딱대디</p></div>`,
     bind() {
       $$('[data-theme]', view).forEach((b) => b.onclick = () => { store.set('theme', b.dataset.theme); applyLook(); route(); });
       $$('[data-size]', view).forEach((b) => b.onclick = () => { store.set('size', b.dataset.size); applyLook(); route(); });
+      $('#bkSave', view).onclick = backupSave;
+      const file = $('#bkFile', view);
+      $('#bkLoad', view).onclick = () => file.click();
+      file.onchange = () => { const f = file.files[0]; file.value = ''; if (f) backupAsk(f); };
       navigator.storage?.persisted?.().then((ok) => { const el = $('#persist', view); if (ok && el) el.textContent = '이 폰 안에만 저장돼요 · 지워지지 않게 보호 중'; }).catch(() => {});
     } };
+}
+/* ── 백업: 기록을 파일 하나로 받고, 불러올 땐 폰에 없는 기록만 더한다(있던 기록은 건드리지 않는다) ── */
+const BACKUP = 'saegyeo-backup';
+async function backupSave() {
+  const [books, cards] = await Promise.all([DB.all('books'), DB.all('cards')]);
+  if (!books.length && !cards.length) return toast('아직 받을 기록이 없어요');
+  const a = Object.assign(document.createElement('a'), {
+    href: URL.createObjectURL(new Blob([JSON.stringify({ kind: BACKUP, v: 1, at: Date.now(), app: VERSION, books, cards })], { type: 'application/json' })),
+    download: `싹다새겨-백업-${dk()}.json`,
+  });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  store.set('backupAt', Date.now()); toast(`책 ${books.length}권, 생각 ${cards.length}개를 파일로 받았어요`); route();
+}
+async function backupRead(file) {
+  if (file.size > 50e6) return null;
+  let d; try { d = JSON.parse(await file.text()); } catch { return null; }
+  if (d?.kind !== BACKUP || !Array.isArray(d.books) || !Array.isArray(d.cards)) return null;
+  const ok = (x) => x && typeof x.id === 'string' && x.id.length < 80 && typeof x.createdAt === 'number';
+  return { at: +d.at || 0, books: d.books.filter(ok), cards: d.cards.filter(ok) };
+}
+async function backupAsk(file) {
+  const b = await backupRead(file);
+  if (!b) return toast('싹다새겨 백업 파일이 아니에요');
+  openSheet('confirm', {
+    title: '이 백업을 불러올까요?', ok: '불러오기', safe: true,
+    body: `${b.at ? `${md(b.at)}에 받은 파일이에요. ` : ''}책 ${b.books.length}권, 생각 ${b.cards.length}개가 들어 있어요. 폰에 있던 기록은 그대로 두고, 없는 것만 더해요.`,
+    run: async () => { const [nb, nc] = await backupMerge(b); DB.persist(); toast(nb || nc ? `책 ${nb}권, 생각 ${nc}개를 더했어요` : '이미 다 들어 있는 기록이에요'); closeSheet(); route(); },
+  });
+}
+async function backupMerge(b) {
+  const [books, cards] = await Promise.all([DB.all('books'), DB.all('cards')]);
+  const ids = new Set(books.map((x) => x.id)), byIsbn = new Map(books.filter((x) => x.isbn).map((x) => [x.isbn, x.id])), twin = new Map();
+  const nb = b.books.filter((x) => {
+    if (ids.has(x.id)) return false;
+    // 같은 책을 새 폰에서 이미 넣었으면 그 책을 쓰고, 백업 속 생각은 그 책으로 잇는다
+    if (x.isbn && byIsbn.has(x.isbn)) { twin.set(x.id, byIsbn.get(x.isbn)); return false; }
+    ids.add(x.id); if (x.isbn) byIsbn.set(x.isbn, x.id); return true;
+  });
+  const have = new Set(cards.map((c) => c.id));
+  const nc = b.cards.filter((c) => !have.has(c.id)).map((c) => (twin.has(c.source?.bookId) ? { ...c, source: { ...c.source, bookId: twin.get(c.source.bookId) } } : c));
+  await DB.putAll('books', nb); await DB.putAll('cards', nc);
+  return [nb.length, nc.length];
 }
 const SCENES = { '': sceneToday, card: sceneCard, shelf: sceneShelf, find: sceneFind, book: sceneBook, thoughts: sceneThoughts, review: sceneReview, write: sceneWrite, settings: sceneSettings, intro: sceneIntro };
 
@@ -748,8 +794,8 @@ const SHEETS = {
     ${f.cover ? '' : `<p class="lbl">책 색</p><div class="swatches" role="radiogroup" aria-label="책등 색">${SWATCH.map(([c, l]) => `<button type="button" role="radio" aria-checked="${c === f.color}" aria-label="${l}" style="--c:${c}" data-sw="${c}"></button>`).join('')}</div>`}
     <p class="lbl">읽은 상태</p>${seg('nbs', f.status, STATUS)}
     <div class="btns"><button class="btn" type="button" id="bfSave">책장에 넣기</button></div>`,
-  confirm: ({ title, body, ok }) => `<h2 id="sheetT">${esc(title)}</h2><p class="muted sheet-p">${esc(body)}</p>
-    <div class="btns"><button class="btn ghost" type="button" data-close>그만두기</button><button class="btn danger" type="button" id="okBtn">${esc(ok)}</button></div>`,
+  confirm: ({ title, body, ok, safe }) => `<h2 id="sheetT">${esc(title)}</h2><p class="muted sheet-p">${esc(body)}</p>
+    <div class="btns"><button class="btn ghost" type="button" data-close>그만두기</button><button class="btn${safe ? '' : ' danger'}" type="button" id="okBtn">${esc(ok)}</button></div>`,
 };
 const SHEET_BIND = {
   source: (el, ctx) => {
