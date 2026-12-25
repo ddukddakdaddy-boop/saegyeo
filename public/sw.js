@@ -1,6 +1,6 @@
 // 싹다새겨 서비스 워커: 화면은 네트워크 우선(배포가 바로 보이게), 끊기면 캐시. /api는 캐시하지 않는다.
-const CACHE = 'saegyeo-v9', KEEP = 'saegyeo-fonts', LIB = 'saegyeo-lib-183';
-const CORE = ['/', '/fonts/pretendard.css', '/manifest.webmanifest', '/icon-192.png', '/privacy.html'];
+const CACHE = 'saegyeo-v10', KEEP = 'saegyeo-fonts', LIB = 'saegyeo-lib-183';
+const CORE = ['/', '/fonts/pretendard.css', '/manifest.webmanifest', '/icon-print-192.png', '/privacy.html'];
 // 이름이 바뀌지 않는 파일(책장을 그리는 도구와 종이·천 그림)
 const FIXED = ['/lib/three-183/three.module.min.js', '/lib/three-183/three.core.min.js', '/t/cloth.webp', '/t/cloth_n.webp', '/t/paper_n.webp'];
 

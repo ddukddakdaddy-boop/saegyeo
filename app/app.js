@@ -6,7 +6,7 @@ import { dress, thumb, CLOTH } from './books.js';
 import { Sheet, wrap, width } from './paper.js';
 import { World } from './shelf.js';
 
-const VERSION = '0.5.0';
+const VERSION = '0.5.1';
 
 /* ── 작은 도구 ── */
 const $ = (s, el = document) => el.querySelector(s);
