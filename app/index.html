@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>싹다새겨</title>
+<meta name="description" content="읽은 책과 떠오른 생각을 내 말로 새기고, 며칠 뒤 다시 꺼내 더 깊이 새기는 앱">
+<meta name="theme-color" content="#EFE8DD">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/fonts/pretendard.css">
+<style>
+/*css*/</style>
+<script>
+  // 화면이 그려지기 전에 테마와 글자 크기를 정해 깜빡임을 막는다
+  (function () {
+    var g = function (k, d) { try { var v = localStorage.getItem('sg.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
+    var t = g('theme', 'system'), r = document.documentElement;
+    r.dataset.theme = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+    r.dataset.size = g('size', 'm');
+  })();
+</script>
+</head>
+<body>
+<main id="app">
+  <canvas id="world" class="st" aria-hidden="true"></canvas>
+  <i id="edge" class="off" aria-hidden="true"></i>
+  <canvas class="st sh" aria-hidden="true"></canvas><canvas class="st sh" aria-hidden="true"></canvas>
+  <section id="view" class="scr" tabindex="-1"></section>
+  <nav id="idx" class="off" aria-label="찾아보기">
+    <a href="#/" data-tab="">오늘</a><a href="#/shelf" data-tab="shelf">책장</a><a href="#/thoughts" data-tab="thoughts">생각</a><a href="#/review" data-tab="review">달력</a>
+    <button type="button" data-push="#/write?kind=free">새기기</button>
+  </nav>
+  <i id="safe" aria-hidden="true"></i>
+</main>
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-bg" data-close></div>
+  <section class="sheet-in" role="dialog" aria-modal="true" aria-labelledby="sheetT"><div id="sheetBody"></div></section>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-go" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-barcode" viewBox="0 0 24 24"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M8 8v8M11 8v8M14 8v8M17 8v8"/></symbol>
+  <symbol id="i-flash" viewBox="0 0 24 24"><path d="M13 2.5 4.5 14H11l-1 7.5L18.5 10H12z"/></symbol>
+</defs></svg>
+<noscript>싹다새겨를 쓰려면 자바스크립트를 켜 주세요.</noscript>
+<script>
+/*js*/
+</script>
+</body>
+</html>

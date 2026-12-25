@@ -2,9 +2,9 @@
 /* 싹다새겨 기기 저장소(IndexedDB). 책, 생각 카드, 실천 기록은 모두 이 폰 안에만 둔다.
    books: { id, isbn, title, author, publisher, cover, status: 'reading'|'done'|'want', page, pages, startedAt, doneAt, oneLine, createdAt }
    cards: { id, text, form: 'free'|'three', lines, source: { type: 'none'|'book'|'person'|'event', bookId, quote, page, who },
-            createdAt, updatedAt, adds: [{ at, text }], r7, r30, todo: { text, status, at } }
+            createdAt, updatedAt, adds: [{ at, text }], r7, r30, deep: [다시 꺼내 더 깊이 새긴 때], todo: { text, status, at } }
    meta:  { k, v } 작은 설정값 */
-const DB = (() => {
+export const DB = (() => {
   const NAME = 'saegyeo', VER = 1;
   let ready;
   function open() {
