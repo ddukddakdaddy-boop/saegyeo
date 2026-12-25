@@ -5,8 +5,9 @@ import { DB } from './db.js';
 import { dress, thumb, CLOTH } from './books.js';
 import { Sheet, wrap, width } from './paper.js';
 import { World } from './shelf.js';
+import { QS, ORDER } from './questions.js';
 
-const VERSION = '0.5.3';
+const VERSION = '0.6.0';
 
 /* ── 작은 도구 ── */
 const $ = (s, el = document) => el.querySelector(s);
@@ -97,6 +98,26 @@ function nextDay(c) {
 }
 const due = (c) => { const n = nextDay(c); return !!n && n <= dk(); };
 const dots = (c) => { const n = level(c); return `<em class="dp" aria-label="깊이 ${n}">${[1, 2, 3].map((i) => (i <= n ? '●' : '<i>●</i>')).join('')}</em>`; };
+
+/* ── 하루 질문: 다시 꺼낼 생각이 없는 날, 미리 써 둔 목록에서 하나(AI·서버 없음) ──
+   날은 새벽 4시에 바뀐다(야간 근무 중 자정에 질문이 바뀌지 않게). 갈래를 번갈아 돌고,
+   넘기거나 바꾼 질문은 한 바퀴 뒤에 다시 오고, 답한 질문은 1년 동안 다시 묻지 않는다. */
+const qDay = (t = Date.now()) => dk(new Date(t - 4 * 36e5));
+const qText = (p) => QS[ORDER[p % ORDER.length]];
+function qPick(p) {
+  const asked = new Set(D.cards.filter((c) => c.q && Date.now() - c.createdAt < 365 * 864e5).map((c) => c.q));
+  for (let i = 0; i < ORDER.length; i++) if (!asked.has(qText(p + i))) return p + i;
+  return p;
+}
+function qCard() {
+  if (D.cards.some(due)) return null;
+  const day = qDay(); let s = store.get('q');
+  if (s?.day !== day) {
+    if (!D.cards.some((c) => qDay(c.createdAt) < day)) return null; // 처음 새긴 날은 '첫 생각'만
+    s = { day, p: qPick(s ? s.p + 1 : 0), swap: 0, st: 'open' }; store.set('q', s);
+  }
+  return s.st === 'open' ? { id: 'q', isQ: true, text: qText(s.p), createdAt: Date.now() } : null;
+}
 
 /* ── 책의 생김새: 책마다 늘 같은 종이색과 표지 ── */
 const HEX = /^#[0-9A-F]{6}$/i;
@@ -293,7 +314,14 @@ const padAt = (ix = 0) => ({ x: (w - ix) / 2, y: h - foot - Math.max(118, h * 0.
 const padBox = (p) => `left:${p.x}px;top:${p.y}px`;
 const under = (p) => `top:${p.y + p.r + 14}px`;
 const maxType = () => Math.min(70, w * 0.17);
+// 질문 종이: 잉크 없이 종이에 눌린 자국으로만
+function qPoster(c, ix, fresh) {
+  const dark = document.documentElement.dataset.theme === 'dark', paper = dark ? '#3a302a' : '#e8dfd1', dent = dark ? '#75645a' : '#d3c5b0', p = padAt(ix), y0 = top + 124;
+  const t = setType([{ text: c.text }], w - ix - 50, p.y - p.r - 40 - y0, maxType());
+  return { y0, t, p, spec: { paper, ink: GROUND_INK, k: fresh ? 0 : 1, to: 0.7, blocks: t.rows.map((r) => ({ L: r.L, fs: t.fs, lh: t.lh, x: 25, y: y0 + r.y, ink: dent, base: fresh ? 0 : 0.7, live: true })) } };
+}
 function poster(c, ix, first) {
+  if (c.isQ) return qPoster(c, ix, first);
   const p = padAt(ix), now = due(c), yet = !mine(c), [paper, ink] = paperOf(c.source), n = level(c), live = now || first;
   const quote = !yet && c.source?.type === 'book' && c.source.quote, y0 = top + 124 + (quote ? 48 : 0);
   const t = setType(partsOf(c), w - ix - (ix ? 50 : 52), (now ? p.y - p.r - 30 : h - foot - 96) - y0, maxType());
@@ -302,8 +330,11 @@ function poster(c, ix, first) {
     dots: yet ? [] : [1, 2, 3].map((i) => ({ x: 32 + (i - 1) * 18, y: top + 93, r: 5.5, ink: i <= n ? ink : paper, base: i <= n ? 1 : 0.42 })) } };
 }
 function posterHtml(c, o, inner) {
+  if (c.isQ) return `<div class="hd"><b>오늘의 질문</b><span>${md(Date.now())} · 답은 한 줄이면 돼요</span></div><p class="big">${esc(c.text)}</p>
+    <div class="qa" role="button" tabindex="0" aria-label="이 질문에 답하기" style="top:${top + 100}px;height:${o.p.y - top - 100}px"></div><p class="hint" style="top:${o.p.y - 12}px">눌러서 내 말로 답해요</p>
+    <div class="ft">${store.get('q')?.swap ? '<span></span>' : '<button class="lk" type="button" id="qs">다른 질문</button>'}<button class="lk" type="button" id="qx">오늘은 넘기기</button></div>`;
   const nx = nextDay(c), more = c.adds?.length ? `덧쓴 글 ${c.adds.length}` : '더 보기';
-  return `<div class="hd${inner ? ' in' : ''}"><b>${esc(srcLabel(c.source))}</b><span>${o.now ? `${since(c.createdAt)} 새긴 생각` : o.yet ? `${md(c.createdAt)}에 담은 문장` : `${md(c.createdAt)}에 새김`}</span></div>
+  return `<div class="hd${inner ? ' in' : ''}"><b${c.q ? ' class="qh"' : ''}>${esc(c.q || srcLabel(c.source))}</b><span>${o.now ? `${since(c.createdAt)} 새긴 생각` : c.q ? `${md(c.createdAt)} 질문에 새긴 답` : o.yet ? `${md(c.createdAt)}에 담은 문장` : `${md(c.createdAt)}에 새김`}</span></div>
     ${o.quote ? `<p class="qt" style="top:${top + 112}px">${esc(quoted(o.quote))}</p>` : ''}<p class="big">${esc(mine(c) || c.source?.quote)}</p>
     ${o.t.rows.map((r) => (r.label ? `<span class="pl" style="top:${o.y0 + r.ly}px">${r.label}</span>` : '')).join('')}
     ${o.now ? `<button class="pad" type="button" style="${padBox(o.p)}" aria-label="꾹 눌러 더 깊이 새기기"></button><p class="hint${inner ? ' in' : ''}" style="${under(o.p)}">꾹 누르는 동안 더 깊이 새겨져요</p>`
@@ -344,7 +375,8 @@ function deckScene(inner, first) {
   const s = { onp: true, spec: o.spec, words: deck.slice(0, 40).map((c) => partsOf(c).map((p) => p.text).join('')).join(''),
     html: () => (inner ? `<button class="x" type="button" data-back="#/thoughts" aria-label="뒤로">${icon('back')}</button><button class="tr" type="button" data-more aria-label="더 보기">${icon('dots')}</button>` : GEAR) + posterHtml(deck[di], o, inner),
     bind() {
-      const c = deck[di]; $$('[data-more]', view).forEach((b) => b.onclick = () => openSheet('more', { c, cut: o.t.cut }));
+      const c = deck[di]; if (c.isQ) return qBind(s);
+      $$('[data-more]', view).forEach((b) => b.onclick = () => openSheet('more', { c, cut: o.t.cut }));
       const btn = $('.pad', view); if (!btn) return;
       const hint = $('.hint', view);
       holder(btn, { hint, done: async () => {
@@ -353,12 +385,27 @@ function deckScene(inner, first) {
         await wait(900); push(`#/write/${c.id}?add=1`);
       } });
     },
-    turn(i) { di = i; o = poster(deck[di], ix); s.spec = o.spec; return o.spec; }, inner };
+    turn(i, fresh) { di = i; o = poster(deck[di], ix, fresh); s.spec = o.spec; return o.spec; }, inner };
   return s;
+}
+// 질문 종이: 누르면 답 쓰기, 다른 질문은 하루 한 번, 넘기면 아무것도 남지 않는다
+function qBind(s) {
+  const a = $('.qa', view), redraw = () => { view.innerHTML = s.html(); s.bind(); mark(s); view.classList.add('on'); };
+  a.onclick = () => { if (!busy()) push('#/write?kind=free&q=1'); };
+  a.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); a.click(); } };
+  $('#qs', view)?.addEventListener('click', () => {
+    if (busy()) return; const q = store.get('q'), p = qPick(q.p + 1); store.set('q', { ...q, p, swap: 1 }); deck[0] = { ...deck[0], text: qText(p) };
+    inTurn(async () => { view.classList.remove('on'); buzz(8); await fonts(deck[0].text); await flip(s.turn(0, true), 1); await anim(1300, (k) => { cur.k = k; cur.la = -2.5 + 0.25 * k; cur.draw(); }, (x) => x); lay(cur, s.turn(0)); redraw(); });
+  });
+  $('#qx', view).onclick = () => {
+    if (busy()) return; store.set('q', { ...store.get('q'), st: 'skip' }); deck.shift();
+    inTurn(async () => { view.classList.remove('on'); buzz(8); await flip(s.turn(0), 1); redraw(); toast('넘겼어요. 다음에 다른 질문을 드릴게요'); });
+  };
 }
 function sceneToday() {
   const old = deck[di]?.id, keep = stage?.name === '' || goingBack;
   deck = [...D.cards].sort((a, b) => due(b) - due(a) || b.createdAt - a.createdAt);
+  const qc = qCard(); if (qc) deck.unshift(qc);
   di = keep ? Math.max(0, deck.findIndex((c) => c.id === old)) : 0;
   if (!deck.length) return sceneFirst();
   const first = !entered && !stage; entered = true;
@@ -484,7 +531,7 @@ function sceneBook(r) {
   return { words: v.t + v.a, tint: v.c,
     html: () => `<div id="spin"></div><button class="x dark" type="button" data-back="#/shelf" aria-label="뒤로">${icon('back')}</button>
       <div class="bt"><h1>${esc(v.t)}</h1><p>${me ? '책 없이 떠오른 생각이 모이는 공책' : `${esc(b.author || '지은이 모름')}${b.translator ? ` · 옮긴이 ${esc(b.translator)}` : ''}`}</p>
-      ${me ? '' : seg('status', b.status, STATUS)}<div class="ls">${list.map((c) => `<button type="button" data-push="#/card/${c.id}"><small>${me ? `${esc(srcLabel(c.source))} · ` : ''}${md(c.createdAt)} ${mine(c) ? dots(c) : ''}</small>${mine(c) ? esc(mine(c)) : esc(quoted(c.source.quote || ''))}</button>`).join('') || `<p>아직 새긴 생각이 없어요.</p>`}${me ? '' : '<button class="rm" type="button" id="delBook">책장에서 빼기</button>'}</div></div>
+      ${me ? '' : seg('status', b.status, STATUS)}<div class="ls">${list.map((c) => `<button type="button" data-push="#/card/${c.id}"><small>${me ? `${esc(c.q ? '하루 질문' : srcLabel(c.source))} · ` : ''}${md(c.createdAt)} ${mine(c) ? dots(c) : ''}</small>${mine(c) ? esc(mine(c)) : esc(quoted(c.source.quote || ''))}</button>`).join('') || `<p>아직 새긴 생각이 없어요.</p>`}${me ? '' : '<button class="rm" type="button" id="delBook">책장에서 빼기</button>'}</div></div>
       <button class="band" type="button" data-push="${me ? '#/write?kind=free' : `#/write?kind=quote&book=${b.id}`}"><span>펼쳐서 새기기</span>${icon('go')}</button>`,
     bind() {
       tint({ paper: v.c[0], ink: v.c[1] });
@@ -567,7 +614,7 @@ const freshDraft = (kind, bookId) => ({
   source: { type: kind === 'quote' ? 'book' : 'none', bookId: bookId || null, title: '', quote: '', page: '', who: '' },
 });
 const dirty = (d) => !!(d && (d.text.trim() || d.lines.some((l) => l.trim()) || d.source.quote.trim() || d.source.who.trim()));
-const keepDraft = () => { if (draft?.add) { if (draft.text.trim()) store.set('addDraft', { id: draft.add, text: draft.text }); else store.del('addDraft'); } else if (draft && !draft.id) { if (dirty(draft)) store.set('draft', draft); else store.del('draft'); } };
+const keepDraft = () => { if (draft?.add) { if (draft.text.trim()) store.set('addDraft', { id: draft.add, text: draft.text }); else store.del('addDraft'); } else if (draft?.q && !draft.id) { if (dirty(draft)) store.set('qDraft', draft); else store.del('qDraft'); } else if (draft && !draft.id) { if (dirty(draft)) store.set('draft', draft); else store.del('draft'); } };
 const blank = () => { const [paper, ink] = paperOf(draft.source); return { paper, ink, pad: padAt() }; };
 
 function sceneWrite(r) {
@@ -581,7 +628,9 @@ function sceneWrite(r) {
       : { id: c.id, kind: src.type === 'book' ? 'quote' : 'free', form: c.form || 'free', text: c.text || '', lines: [...(c.lines || []), '', '', ''].slice(0, 3), source: src };
   } else {
     const saved = store.get('draft'), kind = r.q.get('kind') === 'quote' ? 'quote' : 'free', bookId = r.q.get('book');
-    if (saved?.shared) { delete saved.shared; draft = saved; keepDraft(); }
+    const qs = r.q.has('q') && store.get('q'), qd = store.get('qDraft');
+    if (qs) draft = qd?.q === qText(qs.p) && dirty(qd) ? qd : { ...freshDraft('free'), q: qText(qs.p) };
+    else if (saved?.shared) { delete saved.shared; draft = saved; keepDraft(); }
     else if (dirty(saved)) { draft = saved; restored = true; if (bookId && !saved.source.quote.trim()) draft.source = { ...freshDraft('quote', bookId).source }; }
     else draft = freshDraft(kind, bookId);
   }
@@ -589,7 +638,7 @@ function sceneWrite(r) {
   // 글 칸 자리: 자유 글은 한 칸, 세 줄은 세 칸
   const slots = (H, y0) => (d.form === 'three' ? [0, 1, 2].map((i) => ({ y: y0 + i * (H / 3) + 24, h: H / 3 - 34 })) : [{ y: y0, h: H }]);
   const values = () => (d.form === 'three' ? d.lines : [d.text]);
-  const y0 = () => top + 100 + (past ? 6 : d.source.type === 'book' && d.source.quote.trim() ? 48 : 0);
+  const y0 = () => top + 100 + (past ? 6 : d.q ? 10 : d.source.type === 'book' && d.source.quote.trim() ? 48 : 0);
   const room = () => { const p = padAt(); return p.y - p.r - 62 - y0(); };
   const type = (sl) => Math.min(...values().map((t, i) => setType([{ text: t.trim() || (d.form === 'three' ? '가나다라마' : '떠오른 생각을 내 말로') }], w - 54, sl[i].h, d.form === 'three' ? Math.min(34, w * 0.085) : Math.min(74, w * 0.18)).fs));
   const s = { onp: true, spec: blank(), words: d.text + d.lines.join(''),
@@ -597,11 +646,11 @@ function sceneWrite(r) {
       const p = padAt(), src = d.source, has = src.type === 'book' && src.quote.trim(), picks = [null, ...D.books.filter((b) => b.status === 'reading')].slice(0, 5), chosen = D.byId.get(src.bookId);
       if (src.type === 'book' && chosen && !picks.includes(chosen)) picks.splice(1, picks.length > 4 ? 1 : 0, chosen);
       return `<div id="write-in"><button class="x" type="button" data-back aria-label="그만두기">${icon('x')}</button>
-        ${past ? `<p class="wq"><q>${esc(mine(past))}</q>지금은 어떤 생각이 드나요</p>`
-        : `<div class="sp">${picks.map((b) => { const on = b ? src.type === 'book' && src.bookId === b.id : src.type === 'none'; return `<button type="button" data-src="${b ? b.id : ''}" aria-pressed="${on}" aria-label="${esc(b ? b.title : '내 생각')}"><i style="--c:${look(b).c[0]}"></i></button>`; }).join('')}<button class="nm" type="button" id="src">${esc(srcLabel(src))}${icon('down')}</button></div>`}
+        ${past ? `<p class="wq">${past.q ? `<b>${esc(past.q)}</b>` : ''}<q>${esc(mine(past))}</q>지금은 어떤 생각이 드나요</p>`
+        : d.q ? `<p class="wq wqq">${esc(d.q)}</p>` : `<div class="sp">${picks.map((b) => { const on = b ? src.type === 'book' && src.bookId === b.id : src.type === 'none'; return `<button type="button" data-src="${b ? b.id : ''}" aria-pressed="${on}" aria-label="${esc(b ? b.title : '내 생각')}"><i style="--c:${look(b).c[0]}"></i></button>`; }).join('')}<button class="nm" type="button" id="src">${esc(srcLabel(src))}${icon('down')}</button></div>`}
         ${!past && has ? `<p class="qt" style="top:${top + 88}px">${esc(quoted(src.quote))}</p>` : ''}
-        ${values().map((t, i) => `${d.form === 'three' ? `<span class="pl" data-l="${i}">${lineNames(src.type)[i]}</span>` : ''}<textarea data-i="${i}" spellcheck="false" aria-label="${d.form === 'three' ? lineNames(src.type)[i] : '내 생각'}" placeholder="${d.form === 'three' ? (i === 2 ? '작게, 오늘 할 수 있는 것으로' : '한 줄이면 돼요') : past ? '지금\n생각을\n내 말로' : has ? '내게는\n무슨\n뜻인지' : '떠오른\n생각을\n내 말로'}">${esc(t)}</textarea>`).join('')}
-        <div class="wl" style="top:${p.y - p.r - 56}px">${past ? '<button class="lk" type="button" id="asis">이대로 덮기</button>' : `<button class="lk" type="button" id="qu">${has ? '문장 고치기' : '책 문장 넣기'}</button><button class="lk" type="button" id="form">${d.form === 'three' ? '자유롭게 쓰기' : '세 줄로 쓰기'}</button>${restored ? '<button class="lk" type="button" id="fresh">새로 쓰기</button>' : ''}`}</div>
+        ${values().map((t, i) => `${d.form === 'three' ? `<span class="pl" data-l="${i}">${lineNames(src.type)[i]}</span>` : ''}<textarea data-i="${i}" spellcheck="false" aria-label="${d.form === 'three' ? lineNames(src.type)[i] : '내 생각'}" placeholder="${d.form === 'three' ? (i === 2 ? '작게, 오늘 할 수 있는 것으로' : '한 줄이면 돼요') : past ? '지금\n생각을\n내 말로' : d.q ? '한 줄이면\n돼요' : has ? '내게는\n무슨\n뜻인지' : '떠오른\n생각을\n내 말로'}">${esc(t)}</textarea>`).join('')}
+        <div class="wl" style="top:${p.y - p.r - 56}px">${past ? '<button class="lk" type="button" id="asis">이대로 덮기</button>' : d.q ? '' : `<button class="lk" type="button" id="qu">${has ? '문장 고치기' : '책 문장 넣기'}</button><button class="lk" type="button" id="form">${d.form === 'three' ? '자유롭게 쓰기' : '세 줄로 쓰기'}</button>${restored ? '<button class="lk" type="button" id="fresh">새로 쓰기</button>' : ''}`}</div>
         <button class="pad" type="button" style="${padBox(p)}" aria-label="꾹 눌러 새기기"></button><p class="hint" style="${under(p)}">${d.id ? '다 고쳤으면 꾹 눌러 새겨요' : '다 쓰면 꾹 눌러 새겨요'}</p><button class="band kb" type="button" hidden><span>다 썼어요</span></button></div>`;
     },
     bind() {
@@ -639,8 +688,8 @@ function sceneWrite(r) {
           tx.forEach((e) => { e.style.visibility = 'hidden'; }); box.classList.add('going'); return true;
         },
         async done() {
-          const card = await save(past); $('.hint', box).textContent = d.id ? '고쳐 새겼어요' : !mine(card) ? '문장을 담았어요' : nextDay(card) ? `${md(nextDay(card) + 'T00:00')}에 다시 꺼내 드려요` : '세 번 꺼내 다 새긴 생각이에요';
-          draft = null; await wait(750); if (d.id) back('#/card/' + card.id); else landOnShelf(D.byId.has(card.source?.bookId) ? card.source.bookId : 'me');
+          const card = await save(past); $('.hint', box).textContent = d.id ? '고쳐 새겼어요' : !mine(card) ? '문장을 담았어요' : nextDay(card) ? `${md(nextDay(card) + 'T00:00')}에 ${d.q ? '이 질문과 함께 ' : '다시 '}꺼내 드려요` : '세 번 꺼내 다 새긴 생각이에요';
+          draft = null; await wait(750); if (d.id) back('#/card/' + card.id); else if (d.q) { store.set('q', { ...store.get('q'), st: 'done' }); back('#/'); setTimeout(() => toast('내 생각 공책에 꽂았어요'), 900); } else landOnShelf(D.byId.has(card.source?.bookId) ? card.source.bookId : 'me');
         } });
     } };
   // 책을 바꾸면 그 책의 종이로 넘어간다
@@ -663,12 +712,13 @@ async function save(past) {
   const card = {
     // 다시 꺼낼 날(7일·30일 뒤)은 처음 담은 날 기준으로 정해 두고 고쳐도 바꾸지 않는다
     ...(old || { id: DB.id(), createdAt: now, adds: [], r7: addDays(now, 7), r30: addDays(now, 30) }),
+    ...(d.q && !old ? { q: d.q } : {}),
     form: d.form, text: d.form === 'free' ? text : '', lines: d.form === 'three' ? lines : [], source: src, updatedAt: now,
     // 해 볼 한 가지가 그대로면 했는지 기록을 지키고, 바뀌면 새로 해 볼 일로 둔다
     todo: todoText ? (old?.todo?.text === todoText ? old.todo : { text: todoText, status: 'open', at: null }) : null,
   };
   await DB.put('cards', card);
-  if (!d.id) store.del('draft');
+  if (!d.id) store.del(d.q ? 'qDraft' : 'draft');
   return card;
 }
 

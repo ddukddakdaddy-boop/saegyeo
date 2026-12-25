@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const read = (f) => readFileSync(new URL(`../app/${f}`, import.meta.url), 'utf8');
 const id = (f) => 'M_' + f.replace('.js', '');
 
-const js = ['db.js', 'books.js', 'paper.js', 'shelf.js', 'app.js'].map((f) => {
+const js = ['db.js', 'books.js', 'paper.js', 'shelf.js', 'questions.js', 'app.js'].map((f) => {
   const out = [];
   const body = read(f)
     .replace(/^import (\{[^}]+\}) from '\.\/([\w.]+)';/gm, (_, names, from) => `const ${names} = ${id(from)};`)
